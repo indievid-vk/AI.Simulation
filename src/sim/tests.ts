@@ -1,15 +1,20 @@
-import { trainBpe, bpeEncode, bpeDecode } from "./bpe";
+import { trainBpe, bpeEncode, bpeDecode, BOS, EOS, UNK } from "./bpe";
 import {
   GPTNet,
   backward,
   forward,
+  gradNorms,
+  isStructuralGPTConfigChange,
   lossOf,
+  previewUpdate,
+  recentWindow,
   splitCorpus,
   DEFAULT_GPT,
   type GPTConfig,
 } from "./transformer";
-import { cloneParams } from "./linalg";
-import type { Mat, Vec } from "./math";
+import { cloneParams, softmaxRows } from "./linalg";
+import { TinyNet, exampleSpace, type Gradients } from "./engine";
+import { fmt, zeros2, type Mat, type Vec } from "./math";
 
 export interface TestResult {
   name: string;
@@ -324,6 +329,233 @@ export function runTests(): TestResult[] {
       "Числа в трассировке соответствуют прямому вычислению",
       Math.abs(recomputed - t.loss) < 1e-9 && t.probs.length === ids.length,
       `loss из трассы ${t.loss.toFixed(6)}, пересчёт ${recomputed.toFixed(6)}`,
+    );
+  }
+
+  /* 15 · BPE normalization and visible UNK */
+  {
+    const bpe = trainBpe(CORPUS, 96);
+    const normalized = bpeEncode(bpe, "КОТ");
+    const unknown = bpeEncode(bpe, "🚀");
+    const unkId = bpe.vocab.get(UNK)!;
+    check(
+      "BPE: регистр нормализуется, UNK не теряется при декодировании",
+      bpeDecode(bpe, normalized) === "кот" && unknown.includes(unkId) && bpeDecode(bpe, unknown).includes(UNK),
+      `«КОТ» → «${bpeDecode(bpe, normalized)}», «🚀» → «${bpeDecode(bpe, unknown)}»`,
+    );
+  }
+
+  /* 16 · inference prefix must not include EOS */
+  {
+    const inference = smallNet();
+    const prefix = inference.encodePrefix("кот сидит");
+    const distribution = inference.nextDistribution("кот сидит");
+    const cache = inference.forward(prefix);
+    const sameIds = JSON.stringify(prefix) === JSON.stringify(distribution.ids);
+    let maxDiff = 0;
+    const last = cache.probs.length - 1;
+    for (let j = 0; j < cache.probs[last].length; j++) {
+      maxDiff = Math.max(maxDiff, Math.abs(cache.probs[last][j] - distribution.probs[j]));
+    }
+    const eos = inference.bpe.vocab.get(EOS)!;
+    const bos = inference.bpe.vocab.get(BOS)!;
+    check(
+      "Инференс: префикс не содержит EOS и совпадает с direct forward",
+      sameIds && prefix[0] === bos && !prefix.includes(eos) && maxDiff < 1e-12,
+      `ids ${distribution.ids.join(",")}, максимальная разница ${maxDiff.toExponential(1)}`,
+    );
+  }
+
+  /* 17 · long context uses the recent window and direct forward is safe */
+  {
+    const longNet = new GPTNet(
+      { ...DEFAULT_GPT, dModel: 8, nHeads: 2, nLayers: 1, dFF: 16, maxLen: 4, seed: 7 },
+      trainBpe(CORPUS, 96),
+    );
+    const longText = "кот сидит на окне";
+    const expectedPrefix = recentWindow(longNet.encodePrefix(longText), 4);
+    const distribution = longNet.nextDistribution("кот сидит на окне");
+    const over = longNet.forward(longNet.encode(longText));
+    const expectedOver = recentWindow(longNet.encode(longText), 4);
+    const finite = over.probs.every((row) => row.every((v) => Number.isFinite(v)));
+    check(
+      "Длинный контекст: используются последние токены, over-max forward не падает",
+      JSON.stringify(distribution.ids) === JSON.stringify(expectedPrefix) &&
+        JSON.stringify(over.ids) === JSON.stringify(expectedOver) && finite,
+      `префикс [${distribution.ids.join(",")}], forward [${over.ids.join(",")}]`,
+    );
+  }
+
+  /* 18 · extreme masks and logits remain exact */
+  {
+    const rows = softmaxRows([
+      [0, -Infinity, -Infinity],
+      [1000, 0, -Infinity],
+      [Infinity, -Infinity, 1],
+      [-Infinity, -Infinity, -Infinity],
+    ]);
+    const ok = rows[0][0] === 1 && rows[0][1] === 0 && rows[0][2] === 0 &&
+      rows[1][2] === 0 && rows[2][0] === 1 && rows[2][1] === 0 &&
+      rows[3].every((v) => v === 0) && rows.flat().every(Number.isFinite);
+    check(
+      "Softmax: extreme и masked logits не дают NaN или будущее внимание",
+      ok,
+      JSON.stringify(rows),
+    );
+  }
+
+  /* 19 · TinyNet evaluation is read-only, including OOV input */
+  {
+    const tiny = new TinyNet(["a", "b"], 7);
+    tiny.learn("кот");
+    const before = tiny.snapshot();
+    const result = tiny.evaluate([{ id: "oov", text: "совсем незнакомое", label: "a" }]);
+    const encoded = tiny.encode("совсем незнакомое");
+    check(
+      "Eval не меняет веса, словарь и RNG; OOV использует UNK",
+      before === tiny.snapshot() && result.n === 1 && encoded.every((t) => t.oov),
+      `словарь ${tiny.invVocab.length}, n=${result.n}`,
+    );
+  }
+
+  /* 20 · invalid labels and zero-gradient clipping */
+  {
+    const tiny = new TinyNet(["a", "b"], 7);
+    let invalidRejected = false;
+    try {
+      tiny.forwardTrace("кот", "not-a-class");
+    } catch {
+      invalidRejected = true;
+    }
+    const zero: Gradients = {
+      dW1: zeros2(tiny.W1.length, tiny.W1[0].length),
+      db1: Array(tiny.b1.length).fill(0),
+      dW2: zeros2(tiny.W2.length, tiny.W2[0].length),
+      db2: Array(tiny.b2.length).fill(0),
+      dE: new Map(),
+    };
+    // Force the old weight-clipping branch to be relevant: a zero gradient
+    // must not rescale even these deliberately large weights.
+    tiny.W1 = tiny.W1.map((row) => row.map(() => 2));
+    const before = JSON.stringify([tiny.E, tiny.W1, tiny.b1, tiny.W2, tiny.b2]);
+    const steps = tiny.steps;
+    tiny.apply(zero);
+    check(
+      "Неверная метка отклоняется; zero gradient — настоящий no-op",
+      invalidRejected && before === JSON.stringify([tiny.E, tiny.W1, tiny.b1, tiny.W2, tiny.b2]) && tiny.steps === steps,
+      `invalidRejected=${invalidRejected}, steps=${tiny.steps}`,
+    );
+  }
+
+  /* 21 · unknown current phrase remains in example space */
+  {
+    const tiny = new TinyNet(["a", "b"], 7);
+    const current = tiny.forwardTrace("неизвестная фраза", "a");
+    const points = exampleSpace(tiny, [], current);
+    check(
+      "3D-пространство не теряет фразу с OOV-токенами",
+      points.length === 1 && points[0].extra,
+      `точек ${points.length}, extra=${points[0]?.extra}`,
+    );
+  }
+
+  /* 22 · TinyNet checkpoint resumes exactly */
+  {
+    const a = new TinyNet(["a", "b"], 7);
+    a.trainOne("кот", "a");
+    const raw = a.snapshot();
+    const b = new TinyNet(["x"], 99);
+    b.restore(raw);
+    const restoredExactly = b.snapshot() === raw;
+    a.trainOne("собака", "b");
+    b.trainOne("собака", "b");
+    check(
+      "Чекпоинт TinyNet восстанавливает веса, vocab и RNG",
+      restoredExactly && a.snapshot() === b.snapshot(),
+      `restored=${restoredExactly}, steps ${a.steps}/${b.steps}`,
+    );
+  }
+
+  /* 23 · GPT checkpoint resumes Adam and sampling RNG exactly */
+  {
+    const a = smallNet(7);
+    a.trainOn("кот сидит");
+    const raw = a.snapshot();
+    const b = smallNet(99);
+    b.bpe = trainBpe(["совсем другой корпус"], 32);
+    b.restore(raw);
+    const restoredExactly = b.snapshot() === raw;
+    a.trainOn("собака бежит");
+    b.trainOn("собака бежит");
+    const sameParams = JSON.stringify(a.params) === JSON.stringify(b.params);
+    const sameAdam = JSON.stringify(a.adam) === JSON.stringify(b.adam);
+    const ga = a.generate("кот", 4, "sample");
+    const gb = b.generate("кот", 4, "sample");
+    check(
+      "Чекпоинт GPT восстанавливает Adam и RNG продолжения",
+      restoredExactly && sameParams && sameAdam && a.steps === b.steps && JSON.stringify(ga) === JSON.stringify(gb),
+      `restored=${restoredExactly}, params=${sameParams}, adam=${sameAdam}, steps=${a.steps}/${b.steps}`,
+    );
+  }
+
+  /* 24 · split has no duplicate leakage and empty metrics are honest */
+  {
+    const split = splitCorpus(["a", "a", "A", "b", "c", "d"], 3);
+    const all = [...split.train, ...split.val, ...split.test];
+    const noOverlap = new Set(all).size === all.length;
+    const empty = splitCorpus([], 3);
+    const emptyEval = smallNet().evaluate(empty.train);
+    check(
+      "Split исключает дубликаты; пустая выборка даёт NaN, не ноль",
+      noOverlap && split.val.length > 0 && split.test.length > 0 &&
+        empty.train.length === 0 && Number.isNaN(emptyEval.loss) && Number.isNaN(emptyEval.accuracy) && emptyEval.n === 0,
+      `train/val/test ${split.train.length}/${split.val.length}/${split.test.length}, empty n=${emptyEval.n}`,
+    );
+  }
+
+  /* 25 · diagnostics cover biases, norms and final normalization */
+  {
+    const diagnostic = smallNet();
+    const pairs = diagnostic.pairs("кот сидит");
+    const cache = diagnostic.forward(pairs.ids);
+    const { grads } = backward(diagnostic.params, diagnostic.cfg, cache, pairs.targets);
+    const norms = gradNorms(grads);
+    const preview = previewUpdate(diagnostic, "кот сидит");
+    const gradKeys = Object.keys(norms);
+    const deltaKeys = Object.keys(preview.deltas);
+    const gradComplete = ["Q,K,V · смещения", "выход внимания · смещение", "FFN · смещения", "нормы"]
+      .every((part) => gradKeys.some((key) => key.includes(part)));
+    const deltaComplete = ["Q,K,V · смещения", "выход внимания · смещение", "FFN · смещения", "нормы", "финальная нормализация"]
+      .every((part) => deltaKeys.some((key) => key.includes(part)));
+    check(
+      "Диагностика включает смещения, нормы и финальную нормализацию",
+      gradComplete && deltaComplete,
+      `градиентных групп ${gradKeys.length}, delta-групп ${deltaKeys.length}`,
+    );
+  }
+
+  /* 26 · lr-only changes and non-finite formatting */
+  {
+    const lrOnly = isStructuralGPTConfigChange(DEFAULT_GPT, { ...DEFAULT_GPT, lr: 0.02 });
+    const shape = isStructuralGPTConfigChange(DEFAULT_GPT, { ...DEFAULT_GPT, dModel: 24 });
+    check(
+      "Изменение только lr не сбрасывает модель; NaN/∞ видимы",
+      !lrOnly && shape && fmt(NaN) === "NaN" && fmt(Infinity) === "∞" && fmt(-Infinity) === "−∞",
+      `lrOnly structural=${lrOnly}, shape structural=${shape}`,
+    );
+  }
+
+  /* 27 · reported loss is the mean over positions, not the last position */
+  {
+    const meanTrace = net.trace(text);
+    const perPosition = meanTrace.targets.map((target, i) =>
+      -Math.log(Math.max(1e-12, meanTrace.probs[i][target] ?? 1e-12)),
+    );
+    const mean = perPosition.reduce((a, b) => a + b, 0) / perPosition.length;
+    check(
+      "Loss в trace — среднее по позициям, а не последняя позиция",
+      perPosition.length > 0 && Math.abs(mean - meanTrace.loss) < 1e-9,
+      `среднее ${mean.toFixed(6)}, trace ${meanTrace.loss.toFixed(6)}`,
     );
   }
 

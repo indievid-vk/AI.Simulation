@@ -3,8 +3,9 @@
  * пробел заменяется маркером «Ġ», затем текст разбивается на символы,
  * и жадно применяются выученные слияния (по порядку их частоты в корпусе).
  *
- * Токенизатор полностью детерминирован: одинаковый корпус и размер словаря
- * всегда дают один и тот же словарь и одни и те же ID.
+ * Токенизатор полностью детерминирован: одинаковый training corpus и размер
+ * словаря всегда дают один и тот же словарь и одни и те же ID. Регистр и `ё`
+ * нормализуются; неизвестные части обозначаются `<unk>`.
  */
 
 export const BOS = "<bos>";
@@ -19,7 +20,14 @@ export interface BpeModel {
 }
 
 function normalize(text: string): string {
-  return text.replace(/\s+/g, " ").trim().replace(/ /g, SPACE);
+  // Keep training and inference in the same normalized space. The original
+  // casing is intentionally not part of this small educational vocabulary.
+  return text
+    .toLowerCase()
+    .replace(/ё/g, "е")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/ /g, SPACE);
 }
 
 function pairKey(a: string, b: string) {
@@ -41,7 +49,7 @@ export function trainBpe(texts: string[], vocabSize: number): BpeModel {
   for (const t of texts) for (const ch of normalize(t)) chars.add(ch);
   for (const ch of [...chars].sort()) add(ch);
 
-  // word frequencies over the whole corpus
+  // Word frequencies over the supplied training corpus only.
   const freq = new Map<string, number>();
   for (const t of texts) {
     for (const w of normalize(t).split(/(?=Ġ)/)) {
@@ -125,8 +133,9 @@ export function bpeDecode(model: BpeModel, ids: number[]): string {
   let out = "";
   for (const id of ids) {
     const s = inv.get(id);
-    if (s === undefined || s === BOS || s === EOS || s === UNK) continue;
-    out += s;
+    if (s === BOS || s === EOS) continue;
+    // UNK is information too: never silently delete an unknown input token.
+    out += s === undefined || s === UNK ? UNK : s;
   }
   return out.replace(/Ġ/g, " ").trim();
 }

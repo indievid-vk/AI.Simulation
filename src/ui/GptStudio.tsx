@@ -138,8 +138,8 @@ export function GptStudio({
             {(["train", "val", "test"] as const).map((k) => (
               <div key={k} className="rounded bg-white/5 px-1 py-1.5">
                 <div className="uppercase tracking-wide text-slate-500">{k}</div>
-                <div className="font-mono tabular-nums text-slate-100">{fmt(evals[k].loss, 3)}</div>
-                <div className="font-mono tabular-nums text-slate-400">{(evals[k].accuracy * 100).toFixed(0)}%</div>
+                <div className="font-mono tabular-nums text-slate-100">{Number.isFinite(evals[k].loss) ? fmt(evals[k].loss, 3) : "—"}</div>
+                <div className="font-mono tabular-nums text-slate-400">{Number.isFinite(evals[k].accuracy) ? `${(evals[k].accuracy * 100).toFixed(0)}%` : "—"}</div>
               </div>
             ))}
           </div>

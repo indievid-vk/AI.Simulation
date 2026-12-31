@@ -80,8 +80,15 @@ export function reluMask(z: Vec): Vec {
 }
 
 export function softmax(z: Vec): Vec {
+  if (z.length === 0) return [];
   const m = Math.max(...z);
-  const ex = z.map((v) => Math.exp(v - m));
+  if (Number.isNaN(m)) throw new RangeError("softmax input contains NaN");
+  if (m === Infinity) {
+    const n = z.filter((v) => v === Infinity).length;
+    return z.map((v) => (v === Infinity ? 1 / n : 0));
+  }
+  if (m === -Infinity) return z.map(() => 0);
+  const ex = z.map((v) => (v === -Infinity ? 0 : Math.exp(v - m)));
   const s = ex.reduce((a, b) => a + b, 0);
   return ex.map((v) => v / s);
 }
@@ -149,8 +156,10 @@ export function matVec(M: Mat, v: Vec): Vec {
 }
 
 export function fmt(v: number, d = 3): string {
-  const n = Number.isFinite(v) ? v : 0;
-  const s = n.toFixed(d);
+  if (Number.isNaN(v)) return "NaN";
+  if (v === Infinity) return "∞";
+  if (v === -Infinity) return "−∞";
+  const s = v.toFixed(d);
   if (Number(s) === 0) return (0).toFixed(d);
   return s.replace("-", "−");
 }
@@ -160,15 +169,26 @@ export function fmtVec(v: Vec, take = 4, d = 2): string {
   return v.length > take ? `[${head.join(", ")}, …]` : `[${head.join(", ")}]`;
 }
 
-export function mulberry32(seed: number) {
+export interface MutableRng {
+  (): number;
+  getState: () => number;
+  setState: (state: number) => void;
+}
+
+export function mulberry32(seed: number): MutableRng {
   let a = seed >>> 0;
-  return () => {
+  const rng = (() => {
     a |= 0;
     a = (a + 0x6d2b79f5) | 0;
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }) as MutableRng;
+  rng.getState = () => a >>> 0;
+  rng.setState = (state: number) => {
+    a = state >>> 0;
   };
+  return rng;
 }
 
 export function hash32(s: string): number {

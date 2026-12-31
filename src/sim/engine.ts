@@ -1,5 +1,6 @@
 import {
   type Mat,
+  type MutableRng,
   type Vec,
   addIn,
   addIn2,
@@ -24,7 +25,6 @@ import {
   randn2,
   relu,
   reluMask,
-  scaleIn2,
   scaleIn,
   softmax,
   zeros,
@@ -104,7 +104,7 @@ export class TinyNet {
   b2: Vec = [];
   lr = DEFAULT_LR;
   seed: number;
-  private rng: () => number;
+  private rng: MutableRng;
   steps = 0;
 
   constructor(classes: string[], seed = 7) {
@@ -175,33 +175,40 @@ export class TinyNet {
     return id;
   }
 
+  /** Add words to the training vocabulary explicitly; never call this from eval. */
+  learn(text: string): void {
+    for (const word of tokenize(text)) this.addToken(word);
+  }
+
+  /** Encode without mutating the vocabulary. Unknown words share the UNK row. */
   encode(text: string): Token[] {
+    const unk = this.vocab.get("<unk>") ?? 0;
     return tokenize(text).map((w) => {
-      const known = this.vocab.has(w);
-      const id = known ? this.vocab.get(w)! : this.addToken(w);
+      const known = this.vocab.get(w);
+      const id = known ?? unk;
       return {
         text: w,
         id,
-        oov: !known,
-        embedding: clone(this.E[id]),
+        oov: known === undefined,
+        embedding: this.E[id] ? clone(this.E[id]) : zeros(EMBED_DIM),
       };
     });
   }
 
   classIndex(label: string): number {
-    const i = this.classes.indexOf(label);
-    return i < 0 ? 0 : i;
+    return this.classes.indexOf(label);
   }
 
   forwardTrace(text: string, label: string): Trace {
+    const trueIndex = this.classIndex(label);
+    if (trueIndex < 0) throw new RangeError(`Unknown class label: ${JSON.stringify(label)}`);
     const tokens = this.encode(text);
-    const embs = tokens.map((t) => this.E[t.id]);
+    const embs = tokens.map((t) => this.E[t.id] ?? zeros(EMBED_DIM));
     const pooled = meanRows(embs);
     const hiddenPre = affine(this.W1, pooled, this.b1);
     const hidden = relu(hiddenPre);
     const logits = affine(this.W2, hidden, this.b2);
     const probs = softmax(logits);
-    const trueIndex = this.classIndex(label);
     const predIndex = argmax(probs);
     const pTrue = Math.max(1e-12, probs[trueIndex] ?? 1e-12);
     const loss = -Math.log(pTrue);
@@ -231,7 +238,7 @@ export class TinyNet {
     return {
       phrase: text,
       label,
-      tokens: tokens.map((t) => ({ ...t, embedding: clone(this.E[t.id]) })),
+      tokens: tokens.map((t) => ({ ...t, embedding: clone(t.embedding) })),
       pooled,
       hiddenPre,
       hidden,
@@ -253,7 +260,16 @@ export class TinyNet {
   }
 
   apply(grad: Gradients) {
-    const eta = -this.lr;
+    // Clip the gradient, not the weights. In particular, a zero gradient must
+    // be a true no-op even when the current weights happen to be large.
+    let squaredNorm = norm2(grad.dW1) ** 2 + norm(grad.db1) ** 2 +
+      norm2(grad.dW2) ** 2 + norm(grad.db2) ** 2;
+    grad.dE.forEach((g) => {
+      squaredNorm += norm(g) ** 2;
+    });
+    if (squaredNorm === 0) return;
+    const clip = squaredNorm > 144 ? 12 / Math.sqrt(squaredNorm) : 1;
+    const eta = -this.lr * clip;
     addIn2(this.W1, grad.dW1, eta);
     addIn(this.b1, grad.db1, eta);
     addIn2(this.W2, grad.dW2, eta);
@@ -261,21 +277,19 @@ export class TinyNet {
     grad.dE.forEach((g, id) => {
       if (this.E[id]) addIn(this.E[id], g, eta);
     });
-    const n1 = norm2(this.W1);
-    const n2 = norm2(this.W2);
-    if (n1 > 12) scaleIn2(this.W1, 12 / n1);
-    if (n2 > 12) scaleIn2(this.W2, 12 / n2);
     this.steps += 1;
   }
 
   trainOne(text: string, label: string): Trace {
+    if (this.classIndex(label) < 0) throw new RangeError(`Unknown class label: ${JSON.stringify(label)}`);
+    this.learn(text);
     const tr = this.forwardTrace(text, label);
     this.apply(tr.grad);
     return tr;
   }
 
   evaluate(data: Example[]): EvalResult {
-    if (data.length === 0) return { acc: 0, meanLoss: 0, n: 0 };
+    if (data.length === 0) return { acc: NaN, meanLoss: NaN, n: 0 };
     let ok = 0;
     let loss = 0;
     for (const ex of data) {
@@ -298,6 +312,7 @@ export class TinyNet {
       lr: this.lr,
       steps: this.steps,
       seed: this.seed,
+      rngState: this.rng.getState(),
     });
   }
 
@@ -313,6 +328,7 @@ export class TinyNet {
       lr: number;
       steps: number;
       seed: number;
+      rngState?: number;
     };
     this.invVocab = s.vocab;
     this.vocab = new Map(s.vocab.map((w: string, i: number) => [w, i]));
@@ -325,6 +341,8 @@ export class TinyNet {
     this.lr = s.lr;
     this.steps = s.steps;
     this.seed = s.seed;
+    this.rng = mulberry32(s.seed);
+    if (s.rngState !== undefined) this.rng.setState(s.rngState);
   }
 }
 
@@ -338,7 +356,7 @@ export function liveCaption(stageId: number, tr: Trace | null): string {
       "L = −ln p",
       "∇W = ∂L/∂W",
       "W ← W−η∇W",
-      "state_dict()",
+      "snapshot()/restore()",
     ];
     return fallback[stageId - 1] ?? "";
   }
@@ -357,10 +375,16 @@ export function liveCaption(stageId: number, tr: Trace | null): string {
     }
     case 5:
       return `L = ${fmt(tr.loss)}   p*=${fmt(tr.probs[tr.trueIndex], 2)}`;
-    case 6:
-      return `‖∇W‖ ${fmt(tr.gradW2 + tr.gradW1, 2)}`;
+    case 6: {
+      let squared = norm2(tr.grad.dW1) ** 2 + norm(tr.grad.db1) ** 2 +
+        norm2(tr.grad.dW2) ** 2 + norm(tr.grad.db2) ** 2;
+      tr.grad.dE.forEach((g) => {
+        squared += norm(g) ** 2;
+      });
+      return `‖∇θ‖ ${fmt(Math.sqrt(squared), 2)}`;
+    }
     case 7:
-      return `η=${fmt(tr.lr, 2)}  SGD ${tr.correct ? "✓" : "↓ ошибка"}`;
+      return `η=${fmt(tr.lr, 2)}  optimizer: SGD`;
     case 8:
       return tr.correct ? "eval()  верно" : "eval()  ошибка";
     default:
@@ -401,11 +425,11 @@ export function exampleSpace(net: TinyNet, data: Example[], current: Trace | nul
       ? { id: "current", text: current.phrase, label: current.label }
       : null;
   for (const ex of outside ? [...data, outside] : data) {
-    const ids = tokenize(ex.text).map((w) => {
-      const known = net.vocab.has(w);
-      return known ? net.vocab.get(w)! : -1;
-    });
-    const rows = ids.filter((i) => i >= 0 && net.E[i]).map((i) => net.E[i]);
+    // Use the same read-only encoding as the network. OOV words map to UNK;
+    // they must not disappear from the plot or grow the vocabulary here.
+    const rows = net.encode(ex.text)
+      .map((token) => net.E[token.id])
+      .filter((row): row is Vec => Boolean(row));
     if (rows.length === 0) continue;
     vectors.push(meanRows(rows));
     meta.push(ex);

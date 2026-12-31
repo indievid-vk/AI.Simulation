@@ -78,8 +78,18 @@ export function linear(X: Mat, W: Mat, b: Vec): Mat {
 /** Row-wise softmax, numerically stable. */
 export function softmaxRows(X: Mat): Mat {
   return X.map((row) => {
+    if (row.length === 0) return [];
     const m = Math.max(...row);
-    const ex = row.map((v) => Math.exp(v - m));
+    if (Number.isNaN(m)) throw new RangeError("softmax row contains NaN");
+    // +Infinity is a valid limiting case: distribute evenly among its maxima.
+    if (m === Infinity) {
+      const n = row.filter((v) => v === Infinity).length;
+      return row.map((v) => (v === Infinity ? 1 / n : 0));
+    }
+    // An entirely masked row has no probability mass. Causal rows never take
+    // this branch because their diagonal is always allowed.
+    if (m === -Infinity) return row.map(() => 0);
+    const ex = row.map((v) => (v === -Infinity ? 0 : Math.exp(v - m)));
     const s = ex.reduce((a, b) => a + b, 0);
     return ex.map((v) => v / s);
   });
