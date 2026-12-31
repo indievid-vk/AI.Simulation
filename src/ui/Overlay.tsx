@@ -1,4 +1,5 @@
 import { STAGES, TRAIN_STAGES } from "../data/stages";
+import { fmt } from "../sim/math";
 
 const MAX_EPOCHS = 16;
 
@@ -48,7 +49,9 @@ export function Telemetry({ epoch, loss, acc, lr, history, running }: TelemetryP
   const h = 30;
   const pts = history.length > 1
     ? history
-        .map((v, i) => {
+        .map((v, i) => ({ v, i }))
+        .filter(({ v }) => Number.isFinite(v))
+        .map(({ v, i }) => {
           const x = (i / (history.length - 1)) * w;
           const y = h - (v / 2.5) * h;
           return `${x.toFixed(1)},${Math.max(1, Math.min(h, y)).toFixed(1)}`;
@@ -75,16 +78,16 @@ export function Telemetry({ epoch, loss, acc, lr, history, running }: TelemetryP
         />
         <Stat
           label="Loss"
-          value={loss.toFixed(3)}
+          value={Number.isFinite(loss) ? fmt(loss, 3) : "—"}
           sub="cross-entropy"
           color="#fb923c"
-          progress={loss / 2.5}
+          progress={Number.isFinite(loss) ? loss / 2.5 : undefined}
         />
         <Stat
           label="Accuracy"
-          value={`${(acc * 100).toFixed(1)}%`}
+          value={Number.isFinite(acc) ? `${(acc * 100).toFixed(1)}%` : "—"}
           color="#34d399"
-          progress={acc}
+          progress={Number.isFinite(acc) ? acc : undefined}
         />
         <Stat label="LR (η)" value={lr.toExponential(1)} color="#22d3ee" />
       </div>

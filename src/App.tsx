@@ -27,6 +27,7 @@ import { trainBpe } from "./sim/bpe";
 import {
   DEFAULT_GPT,
   GPTNet,
+  isStructuralGPTConfigChange,
   splitCorpus,
   type GPTConfig,
   type GPTTrace,
@@ -46,13 +47,14 @@ const BLOCK_TO_STEP: Record<number, number> = { 1: 0, 2: 1, 3: 3, 4: 6, 5: 12, 6
 const RUN_PATH = [0, 1, 2, 3, 4, 7];
 const TRAIN_PATH = [0, 1, 2, 3, 4, 5, 6];
 const CKPT_STEP = 7;
+const INITIAL_GPT_SPLITS = splitCorpus(DEFAULT_CORPUS, DEFAULT_GPT.seed);
 
 export default function App() {
   const netRef = useRef<TinyNet | null>(null);
   if (!netRef.current) {
     netRef.current = new TinyNet(DEFAULT_PRESET.classes, 7);
     // fill the vocabulary before the first render, so example vectors exist right away
-    for (const ex of DEFAULT_PRESET.examples) netRef.current.encode(ex.text);
+    for (const ex of DEFAULT_PRESET.examples) netRef.current.learn(ex.text);
   }
 
   const [presetId, setPresetId] = useState(DEFAULT_PRESET.id);
@@ -88,11 +90,12 @@ export default function App() {
   const [appMode, setAppMode] = useState<AppMode>("mlp");
   const gptRef = useRef<GPTNet | null>(null);
   if (!gptRef.current) {
-    gptRef.current = new GPTNet(DEFAULT_GPT, trainBpe(DEFAULT_CORPUS, 128));
+    // Learn the tokenizer only from train; val/test must not shape the vocabulary.
+    gptRef.current = new GPTNet(DEFAULT_GPT, trainBpe(INITIAL_GPT_SPLITS.train, 128));
   }
   const [gptCfg, setGptCfg] = useState<GPTConfig>(DEFAULT_GPT);
   const [gptCorpus, setGptCorpus] = useState<string[]>(DEFAULT_CORPUS);
-  const [gptSplits, setGptSplits] = useState<SplitData>(() => splitCorpus(DEFAULT_CORPUS, DEFAULT_GPT.seed));
+  const [gptSplits, setGptSplits] = useState<SplitData>(INITIAL_GPT_SPLITS);
   const [gptHistory, setGptHistory] = useState<HistoryPoint[]>([]);
   const [gptEpoch, setGptEpoch] = useState(0);
   const [gptText, setGptText] = useState("кот сидит на");
@@ -201,25 +204,42 @@ export default function App() {
 
   const gptCfgChange = useCallback((c: GPTConfig) => {
     const net = gptRef.current!;
-    net.cfg = c;
+    const structural = isStructuralGPTConfigChange(net.cfg, c);
+    net.cfg = { ...c };
+    setGptCfg({ ...c });
+    setGptVersion((v) => v + 1);
+    if (!structural) {
+      // Learning rate is an optimization hyperparameter, not a new model.
+      // Keep parameters, Adam moments, epoch and history intact.
+      return;
+    }
     net.reset(c.seed);
     gptEpochRef.current = 0;
-    setGptCfg(c);
+    setGptEpoch(0);
+    setGptHistory([]);
+  }, []);
+
+  const gptCorpusChange = useCallback((texts: string[]) => {
+    const net = gptRef.current!;
+    const splits = splitCorpus(texts, net.cfg.seed);
+    // Rebuild both the tokenizer and the model from the new training split.
+    net.bpe = trainBpe(splits.train, net.bpe.vocabSize);
+    net.reset();
+    gptEpochRef.current = 0;
+    setGptCorpus(texts);
+    setGptSplits(splits);
     setGptEpoch(0);
     setGptHistory([]);
     setGptVersion((v) => v + 1);
   }, []);
 
-  const gptCorpusChange = useCallback((texts: string[]) => {
-    setGptCorpus(texts);
-    setGptSplits(splitCorpus(texts, gptRef.current!.cfg.seed));
-  }, []);
-
   const gptRetrainBpe = useCallback(
     (vocabSize: number) => {
       const net = gptRef.current!;
-      net.bpe = trainBpe(gptCorpus, vocabSize);
+      const splits = splitCorpus(gptCorpus, net.cfg.seed);
+      net.bpe = trainBpe(splits.train, vocabSize);
       net.reset();
+      setGptSplits(splits);
       gptEpochRef.current = 0;
       setGptEpoch(0);
       setGptHistory([]);
@@ -264,7 +284,7 @@ export default function App() {
     const net = netRef.current!;
     const r = net.evaluate(datasetRef.current);
     setAcc(r.acc);
-    setMeanLoss(r.meanLoss || 0);
+    setMeanLoss(r.meanLoss);
     return r;
   }, []);
 
@@ -279,9 +299,16 @@ export default function App() {
   }, []);
 
   const makeTrace = useCallback(
-    (text: string, y: string) => {
+    (text: string, y: string): Trace | null => {
       const net = netRef.current!;
-      if (!net.classes.includes(y) && y) net.setClasses([...net.classes, y]);
+      if (!net.classes.includes(y)) {
+        traceRef.current = null;
+        appliedRef.current = false;
+        setTrace(null);
+        setAfter(null);
+        setApplied(false);
+        return null;
+      }
       const tr = net.forwardTrace(text, y);
       traceRef.current = tr;
       appliedRef.current = false;
@@ -327,7 +354,7 @@ export default function App() {
       epochRef.current = e;
       setEpoch(e);
       const r = netRef.current!.evaluate(data);
-      setHistory((h) => [...h, r.meanLoss]);
+      if (Number.isFinite(r.meanLoss)) setHistory((h) => [...h, r.meanLoss]);
       setAcc(r.acc);
       setMeanLoss(r.meanLoss);
       if (e >= MAX_EPOCHS_EXPORT) {
@@ -381,7 +408,7 @@ export default function App() {
       net.setClasses(classes);
       const text = phrase.trim();
       const y = label;
-      if (!text) return;
+      if (!text || !net.classes.includes(y)) return;
 
       let data = datasetRef.current;
       if (mode === "train") {
@@ -394,6 +421,7 @@ export default function App() {
         }
         const idx = data.findIndex((d) => d.text === text && d.label === y);
         exIndexRef.current = Math.max(0, idx);
+        net.learn(text);
       }
 
       modeRef.current = mode;
@@ -411,7 +439,10 @@ export default function App() {
       setShowHelp(false);
       lookAt(0);
       evalData();
-      if (history.length === 0) setHistory([net.evaluate(data).meanLoss]);
+      if (history.length === 0) {
+        const initialLoss = net.evaluate(data).meanLoss;
+        if (Number.isFinite(initialLoss)) setHistory([initialLoss]);
+      }
     },
     [classes, phrase, label, epoch, makeTrace, lookAt, evalData, history.length],
   );
@@ -422,7 +453,7 @@ export default function App() {
     setFinished(false);
     if (!traceRef.current) {
       const text = phrase.trim();
-      if (!text) return;
+      if (!text || !netRef.current!.classes.includes(label)) return;
       makeTrace(text, label);
       pathRef.current = RUN_PATH;
       modeRef.current = "run";
@@ -439,7 +470,7 @@ export default function App() {
     const net = netRef.current!;
     net.reset(7);
     net.setClasses(classes);
-    for (const ex of dataset) net.encode(ex.text);
+    for (const ex of dataset) net.learn(ex.text);
     setRunning(false);
     runningRef.current = false;
     setFinished(false);
@@ -471,7 +502,7 @@ export default function App() {
 
   useEffect(() => {
     const net = netRef.current!;
-    for (const ex of DEFAULT_PRESET.examples) net.encode(ex.text);
+    for (const ex of DEFAULT_PRESET.examples) net.learn(ex.text);
     evalData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -540,7 +571,7 @@ export default function App() {
       const net = netRef.current!;
       net.reset(7);
       net.setClasses(p.classes);
-      for (const ex of p.examples) net.encode(ex.text);
+      for (const ex of p.examples) net.learn(ex.text);
       setPresetId(p.id);
       setClasses(p.classes);
       setDataset(p.examples.map((e) => ({ ...e })));
@@ -581,11 +612,11 @@ export default function App() {
 
   const onAddExample = useCallback(() => {
     const text = phrase.trim();
-    if (!text) return;
+    if (!text || !classes.includes(label)) return;
     if (dataset.some((d) => d.text === text && d.label === label)) return;
     setDataset((d) => [...d, { id: uid(), text, label }]);
-    netRef.current!.encode(text);
-  }, [phrase, label, dataset]);
+    netRef.current!.learn(text);
+  }, [phrase, label, dataset, classes]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -663,7 +694,7 @@ export default function App() {
     epochRef.current += n;
     setEpoch(epochRef.current);
     const r = evalData();
-    setHistory((h) => [...h, r.meanLoss]);
+    if (Number.isFinite(r.meanLoss)) setHistory((h) => [...h, r.meanLoss]);
     if (traceRef.current) makeTrace(traceRef.current.phrase, traceRef.current.label);
   };
 
@@ -783,7 +814,7 @@ export default function App() {
               <Telemetry
                 epoch={gptEpoch}
                 loss={gptEvals.train.loss}
-                acc={gptEvals.val.accuracy}
+                acc={gptEvals.train.accuracy}
                 lr={gptCfg.lr}
                 history={gptHistory.map((h) => h.train)}
                 running={false}

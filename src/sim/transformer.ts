@@ -6,6 +6,7 @@ import {
   zeros,
   zeros2,
   type Mat,
+  type MutableRng,
   type Vec,
 } from "./math";
 import {
@@ -26,7 +27,7 @@ import {
   transpose,
   type LNCache,
 } from "./linalg";
-import { bpeDecode, bpeEncode, bpeTokens, encodeSequence, type BpeModel } from "./bpe";
+import { BOS, EOS, bpeDecode, bpeEncode, bpeTokens, encodeSequence, type BpeModel } from "./bpe";
 
 /* -------------------------------------------------------------- config ---- */
 export interface GPTConfig {
@@ -48,6 +49,12 @@ export const DEFAULT_GPT: GPTConfig = {
   lr: 0.01,
   seed: 7,
 };
+
+/** Shape/seed changes require new parameters; lr alone does not. */
+export function isStructuralGPTConfigChange(a: GPTConfig, b: GPTConfig): boolean {
+  return (["dModel", "nHeads", "nLayers", "dFF", "maxLen", "seed"] as const)
+    .some((key) => a[key] !== b[key]);
+}
 
 /* -------------------------------------------------------------- params ---- */
 export interface LayerParams {
@@ -136,10 +143,13 @@ export interface LayerTrace {
   K: Mat;
   V: Mat;
   scoresRaw: Mat[];
+  /** Scores after the causal mask; forbidden cells contain -Infinity. */
+  scoresMasked: Mat[];
   attn: Mat[];
   attnConcat: Mat;
   attnOut: Mat;
   afterRes1: Mat;
+  ln2Normalized: Mat;
   ln2Out: Mat;
   ffHidden: Mat;
   ffOut: Mat;
@@ -147,6 +157,9 @@ export interface LayerTrace {
 }
 
 export interface GPTTrace {
+  /** Full teacher-forcing sequence, including BOS and EOS. */
+  sequence: number[];
+  /** Input context passed to forward (all but the final target). */
   ids: number[];
   tokens: string[];
   embeddings: Mat;
@@ -168,6 +181,7 @@ interface LayerCache {
   Q: Mat;
   K: Mat;
   V: Mat;
+  scores: Mat[];
   attn: Mat[];
   O: Mat;
   attnOut: Mat;
@@ -190,13 +204,36 @@ export interface ForwardCache {
   probs: Mat;
 }
 
+/** Keep the newest `maxLen` tokens when a sequence exceeds the context window. */
+export function recentWindow(ids: number[], maxLen: number): number[] {
+  if (!Number.isInteger(maxLen) || maxLen < 1) {
+    throw new RangeError("maxLen must be a positive integer");
+  }
+  return ids.length > maxLen ? ids.slice(ids.length - maxLen) : ids.slice();
+}
+
 export function forward(params: GPTParams, cfg: GPTConfig, ids: number[]): ForwardCache {
-  const T = ids.length;
+  if (!Number.isInteger(cfg.maxLen) || cfg.maxLen < 1) {
+    throw new RangeError("maxLen must be a positive integer");
+  }
+  if (!Number.isInteger(cfg.nHeads) || cfg.nHeads < 1 || cfg.dModel % cfg.nHeads !== 0) {
+    throw new RangeError("dModel must be divisible by a positive nHeads");
+  }
+  // A transformer has a finite context window. Keep the most recent tokens,
+  // rather than failing with an incidental undefined-matrix TypeError.
+  const contextIds = recentWindow(ids, cfg.maxLen);
+  if (contextIds.length === 0) throw new RangeError("forward() needs at least one token");
+  for (const id of contextIds) {
+    if (!Number.isInteger(id) || !params.E[id]) {
+      throw new RangeError(`Token id ${id} is outside the embedding table`);
+    }
+  }
+  const T = contextIds.length;
   const D = cfg.dModel;
   const dk = D / cfg.nHeads;
   const scale = 1 / Math.sqrt(dk);
 
-  let X: Mat = ids.map((id, t) => {
+  let X: Mat = contextIds.map((id, t) => {
     const row = zeros(D);
     const e = params.E[id];
     const p = params.P[t];
@@ -212,6 +249,7 @@ export function forward(params: GPTParams, cfg: GPTConfig, ids: number[]): Forwa
     const V = linear(a, lp.Wv, lp.bv);
 
     const attn: Mat[] = [];
+    const scoresByHead: Mat[] = [];
     const heads: Mat[] = [];
     for (let h = 0; h < cfg.nHeads; h++) {
       const s = h * dk;
@@ -219,9 +257,10 @@ export function forward(params: GPTParams, cfg: GPTConfig, ids: number[]): Forwa
       const Kh = K.map((r) => r.slice(s, s + dk));
       const Vh = V.map((r) => r.slice(s, s + dk));
       const scores = matmul(Qh, transpose(Kh)).map((row, i) =>
-        row.map((v, j) => (j > i ? -1e9 : v * scale)),
+        row.map((v, j) => (j > i ? -Infinity : v * scale)),
       );
       const w = softmaxRows(scores);
+      scoresByHead.push(scores);
       attn.push(w);
       heads.push(matmul(w, Vh));
     }
@@ -241,23 +280,38 @@ export function forward(params: GPTParams, cfg: GPTConfig, ids: number[]): Forwa
     const f2 = linear(g, lp.W2, lp.b2);
     const xOut = addMat(xMid, f2);
 
-    layers.push({ xIn: X, ln1, a, Q, K, V, attn, O, attnOut, xMid, ln2, b, f1, g, f2, xOut });
+    layers.push({ xIn: X, ln1, a, Q, K, V, scores: scoresByHead, attn, O, attnOut, xMid, ln2, b, f1, g, f2, xOut });
     X = xOut;
   }
 
   const { Y: H, cache: lnf } = layerNorm(X, params.lnfg, params.lnfb);
   const logits = matmul(H, transpose(params.E));
   const probs = softmaxRows(logits);
-  return { ids, T, layers, lnf, H, logits, probs };
+  return { ids: contextIds, T, layers, lnf, H, logits, probs };
+}
+
+function validateTargets(cache: ForwardCache, targets: number[]): void {
+  if (targets.length !== cache.probs.length) {
+    throw new RangeError("targets must have the same length as the forward context");
+  }
+  targets.forEach((target, t) => {
+    if (!Number.isInteger(target) || target < 0 || target >= (cache.probs[t]?.length ?? 0)) {
+      throw new RangeError(`Invalid target id ${target} at position ${t}`);
+    }
+  });
 }
 
 export function lossOf(cache: ForwardCache, targets: number[]): number {
+  validateTargets(cache, targets);
+  if (targets.length === 0) return NaN;
   let sum = 0;
   for (let t = 0; t < targets.length; t++) sum += crossEntropyRow(cache.probs[t], targets[t]);
-  return sum / Math.max(1, targets.length);
+  return sum / targets.length;
 }
 
 export function accuracyOf(cache: ForwardCache, targets: number[]): number {
+  validateTargets(cache, targets);
+  if (targets.length === 0) return NaN;
   let ok = 0;
   for (let t = 0; t < targets.length; t++) {
     const row = cache.probs[t];
@@ -265,7 +319,7 @@ export function accuracyOf(cache: ForwardCache, targets: number[]): number {
     for (let j = 1; j < row.length; j++) if (row[j] > row[best]) best = j;
     if (best === targets[t]) ok++;
   }
-  return ok / Math.max(1, targets.length);
+  return ok / targets.length;
 }
 
 /* -------------------------------------------------------------- backward -- */
@@ -283,6 +337,7 @@ export function backward(
   const loss = lossOf(cache, targets);
 
   const grads = likeParams(params);
+  if (T === 0 || targets.length === 0) return { grads, loss };
 
   // head: logits = H·Eᵀ, dLogits = (p − onehot) / n
   const dLogits: Mat = cache.probs.map((row, t) =>
@@ -434,18 +489,21 @@ export class GPTNet {
   params: GPTParams;
   adam: AdamState;
   steps = 0;
+  private rng: MutableRng;
 
   constructor(cfg: GPTConfig, bpe: BpeModel) {
-    this.cfg = cfg;
+    this.cfg = { ...cfg };
     this.bpe = bpe;
-    this.params = initParams(cfg, bpe.vocabSize);
+    this.params = initParams(this.cfg, bpe.vocabSize);
     this.adam = newAdamState(this.params);
+    this.rng = mulberry32(cfg.seed);
   }
 
   reset(seed = this.cfg.seed) {
     this.cfg = { ...this.cfg, seed };
     this.params = initParams(this.cfg, this.bpe.vocabSize);
     this.adam = newAdamState(this.params);
+    this.rng = mulberry32(seed);
     this.steps = 0;
   }
 
@@ -453,10 +511,16 @@ export class GPTNet {
     return encodeSequence(this.bpe, text);
   }
 
+  /** Encode an inference prefix without appending EOS. BOS is retained when it fits. */
+  encodePrefix(text: string): number[] {
+    const bos = this.bpe.vocab.get(BOS) ?? 0;
+    return [bos, ...bpeEncode(this.bpe, text)];
+  }
+
   /** ids → targets for next-token training (teacher forcing). */
   pairs(text: string): { ids: number[]; targets: number[] } {
-    const ids = this.encode(text).slice(0, this.cfg.maxLen + 1);
-    return { ids: ids.slice(0, -1), targets: ids.slice(1) };
+    const sequence = recentWindow(this.encode(text), this.cfg.maxLen + 1);
+    return { ids: sequence.slice(0, -1), targets: sequence.slice(1) };
   }
 
   forward(ids: number[]): ForwardCache {
@@ -464,9 +528,9 @@ export class GPTNet {
   }
 
   trace(text: string): GPTTrace {
-    const ids = this.encode(text).slice(0, this.cfg.maxLen + 1);
-    const input = ids.slice(0, -1);
-    const targets = ids.slice(1);
+    const sequence = recentWindow(this.encode(text), this.cfg.maxLen + 1);
+    const input = sequence.slice(0, -1);
+    const targets = sequence.slice(1);
     const cache = this.forward(input);
     const layers: LayerTrace[] = cache.layers.map((c, li) => {
       const lp = this.params.layers[li];
@@ -484,10 +548,12 @@ export class GPTNet {
         K: c.K,
         V: c.V,
         scoresRaw,
+        scoresMasked: c.scores,
         attn: c.attn,
         attnConcat: c.O,
         attnOut: c.attnOut,
         afterRes1: c.xMid,
+        ln2Normalized: c.ln2.xhat,
         ln2Out: c.b,
         ffHidden: c.g,
         ffOut: c.f2,
@@ -495,6 +561,7 @@ export class GPTNet {
       };
     });
     return {
+      sequence,
       ids: input,
       tokens: bpeTokens(this.bpe, input),
       embeddings: input.map((id) => this.params.E[id].slice()),
@@ -513,7 +580,7 @@ export class GPTNet {
   /** One real training step on one text. Returns the loss before the update. */
   trainOn(text: string): number {
     const { ids, targets } = this.pairs(text);
-    if (ids.length === 0) return 0;
+    if (ids.length === 0) return NaN;
     const cache = this.forward(ids);
     const { grads, loss } = backward(this.params, this.cfg, cache, targets);
     adamStep(this.params, grads, this.adam, this.cfg.lr);
@@ -526,42 +593,48 @@ export class GPTNet {
     let n = 0;
     for (const t of texts) {
       const l = this.trainOn(t);
-      if (l > 0) {
+      if (Number.isFinite(l)) {
         sum += l;
         n += 1;
       }
     }
-    return n ? sum / n : 0;
+    return n ? sum / n : NaN;
   }
 
   evaluate(texts: string[]): EvalResult {
     let loss = 0;
     let ok = 0;
     let total = 0;
+    let examples = 0;
     for (const t of texts) {
       const { ids, targets } = this.pairs(t);
-      if (ids.length === 0) continue;
+      if (ids.length === 0 || targets.length === 0) continue;
       const cache = this.forward(ids);
       loss += lossOf(cache, targets) * targets.length;
       ok += accuracyOf(cache, targets) * targets.length;
       total += targets.length;
+      examples += 1;
     }
-    return { loss: total ? loss / total : 0, accuracy: total ? ok / total : 0, n: texts.length };
+    return {
+      loss: total ? loss / total : NaN,
+      accuracy: total ? ok / total : NaN,
+      n: examples,
+    };
   }
 
-  /** Next-token distribution after the given prefix. */
+  /** Next-token distribution after the given prefix, without an artificial EOS input. */
   nextDistribution(prefix: string): { probs: Vec; logits: Vec; ids: number[] } {
-    const ids = this.encode(prefix).slice(0, this.cfg.maxLen);
+    const ids = recentWindow(this.encodePrefix(prefix), this.cfg.maxLen);
     const cache = this.forward(ids);
     const last = cache.probs.length - 1;
     return { probs: cache.probs[last], logits: cache.logits[last], ids };
   }
 
   generate(prefix: string, count: number, mode: "greedy" | "sample", temperature = 1, topK = 5): { ids: number[]; steps: { id: number; prob: number }[] } {
-    const rng = mulberry32(this.cfg.seed + this.steps);
-    let ids = this.encode(prefix).slice(0, this.cfg.maxLen);
+    let ids = recentWindow(this.encodePrefix(prefix), this.cfg.maxLen);
     const steps: { id: number; prob: number }[] = [];
-    for (let s = 0; s < count; s++) {
+    const eos = this.bpe.vocab.get(EOS);
+    for (let s = 0; s < Math.max(0, Math.floor(count)); s++) {
       const cache = this.forward(ids);
       const row = cache.probs[cache.probs.length - 1];
       let next: number;
@@ -574,7 +647,7 @@ export class GPTNet {
           .sort((a, b) => b[0] - a[0])
           .slice(0, Math.max(1, topK));
         const total = order.reduce((a, [p]) => a + p, 0);
-        let r = rng() * total;
+        let r = this.rng() * total;
         next = order[order.length - 1][1];
         for (const [p, i] of order) {
           r -= p;
@@ -585,7 +658,9 @@ export class GPTNet {
         }
       }
       steps.push({ id: next, prob: row[next] });
-      ids = [...ids, next].slice(-this.cfg.maxLen);
+      ids = recentWindow([...ids, next], this.cfg.maxLen);
+      // EOS terminates a phrase; do not feed it back as though more text followed.
+      if (eos !== undefined && next === eos) break;
     }
     return { ids, steps };
   }
@@ -604,32 +679,90 @@ export class GPTNet {
   }
 
   snapshot(): string {
-    return JSON.stringify({ params: this.params, steps: this.steps, cfg: this.cfg });
+    return JSON.stringify({
+      params: this.params,
+      adam: this.adam,
+      steps: this.steps,
+      cfg: this.cfg,
+      bpe: {
+        vocab: [...this.bpe.vocab.entries()],
+        merges: this.bpe.merges,
+        vocabSize: this.bpe.vocabSize,
+      },
+      rngState: this.rng.getState(),
+    });
   }
 
   restore(raw: string) {
-    const s = JSON.parse(raw) as { params: GPTParams; steps: number; cfg: GPTConfig };
+    const s = JSON.parse(raw) as {
+      params: GPTParams;
+      adam?: AdamState;
+      steps: number;
+      cfg: GPTConfig;
+      bpe?: {
+        vocab: [string, number][];
+        merges: [string, string][];
+        vocabSize: number;
+      };
+      rngState?: number;
+    };
+    if (s.bpe) {
+      this.bpe = {
+        vocab: new Map(s.bpe.vocab),
+        merges: s.bpe.merges.map(([a, b]) => [a, b]),
+        vocabSize: s.bpe.vocabSize,
+      };
+    }
     this.params = s.params;
     this.steps = s.steps;
-    this.cfg = s.cfg;
-    this.adam = newAdamState(this.params);
+    this.cfg = { ...DEFAULT_GPT, ...s.cfg };
+    // Old snapshots did not contain Adam or RNG state. They remain loadable,
+    // while new snapshots resume the exact same optimization trajectory.
+    this.adam = s.adam
+      ? {
+          m: cloneParams(s.adam.m),
+          v: cloneParams(s.adam.v),
+          step: s.adam.step,
+        }
+      : { ...newAdamState(this.params), step: s.steps };
+    if (!s.adam) this.adam.step = s.steps;
+    if (s.rngState !== undefined) this.rng.setState(s.rngState);
+    else this.rng = mulberry32(this.cfg.seed + this.steps);
   }
 }
 
 /* ------------------------------------------------------- split & corpus --- */
 export function splitCorpus(texts: string[], seed: number): SplitData {
+  // Duplicate phrases must not land in both train and test. Keep the first
+  // occurrence, then make a deterministic shuffle of the unique examples.
+  const byNormalizedText = new Map<string, string>();
+  for (const text of texts) {
+    const trimmed = text.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ");
+    if (!byNormalizedText.has(key)) byNormalizedText.set(key, trimmed);
+  }
+  const unique = [...byNormalizedText.values()];
   const rng = mulberry32(seed);
-  const arr = texts.slice();
+  const arr = unique.slice();
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
-  const nTrain = Math.max(1, Math.floor(arr.length * 0.7));
-  const nVal = Math.max(1, Math.floor(arr.length * 0.15));
+  const n = arr.length;
+  if (n === 0) return { train: [], val: [], test: [] };
+  if (n === 1) return { train: arr.slice(), val: [], test: [] };
+  if (n === 2) return { train: arr.slice(0, 1), val: arr.slice(1), test: [] };
+
+  // For three or more examples, reserve at least one item for each holdout
+  // split. This avoids silently reporting an empty val/test set as zero loss.
+  const nVal = Math.max(1, Math.floor(n * 0.15));
+  const nTest = Math.max(1, Math.floor(n * 0.15));
+  const nTrain = Math.max(1, n - nVal - nTest);
   return {
     train: arr.slice(0, nTrain),
     val: arr.slice(nTrain, nTrain + nVal),
-    test: arr.slice(nTrain + nVal),
+    test: arr.slice(nTrain + nVal, nTrain + nVal + nTest),
   };
 }
 
@@ -661,11 +794,19 @@ function maxDelta(a: GPTParams, b: GPTParams): Record<string, number> {
   };
   out["эмбеддинги токенов"] = d(a.E, b.E);
   out["позиции"] = d(a.P, b.P);
+  out["финальная нормализация · γ"] = d(a.lnfg, b.lnfg);
+  out["финальная нормализация · β"] = d(a.lnfb, b.lnfb);
   b.layers.forEach((l, i) => {
     const o = a.layers[i];
     out[`слой ${i + 1} · Q,K,V`] = Math.max(d(o.Wq, l.Wq), d(o.Wk, l.Wk), d(o.Wv, l.Wv));
+    out[`слой ${i + 1} · Q,K,V · смещения`] = Math.max(d(o.bq, l.bq), d(o.bk, l.bk), d(o.bv, l.bv));
     out[`слой ${i + 1} · выход внимания`] = d(o.Wo, l.Wo);
+    out[`слой ${i + 1} · выход внимания · смещение`] = d(o.bo, l.bo);
     out[`слой ${i + 1} · FFN`] = Math.max(d(o.W1, l.W1), d(o.W2, l.W2));
+    out[`слой ${i + 1} · FFN · смещения`] = Math.max(d(o.b1, l.b1), d(o.b2, l.b2));
+    out[`слой ${i + 1} · нормы`] = Math.max(
+      d(o.ln1g, l.ln1g), d(o.ln1b, l.ln1b), d(o.ln2g, l.ln2g), d(o.ln2b, l.ln2b),
+    );
   });
   return out;
 }
@@ -679,8 +820,11 @@ export function gradNorms(grads: GPTGrads): Record<string, number> {
   };
   grads.layers.forEach((l, i) => {
     out[`слой ${i + 1} · Q,K,V`] = normOf(l.Wq, l.Wk, l.Wv);
+    out[`слой ${i + 1} · Q,K,V · смещения`] = normOf(l.bq, l.bk, l.bv);
     out[`слой ${i + 1} · выход внимания`] = frobenius(l.Wo);
+    out[`слой ${i + 1} · выход внимания · смещение`] = frobenius([l.bo]);
     out[`слой ${i + 1} · FFN`] = normOf(l.W1, l.W2);
+    out[`слой ${i + 1} · FFN · смещения`] = normOf(l.b1, l.b2);
     out[`слой ${i + 1} · нормы`] = normOf(l.ln1g, l.ln1b, l.ln2g, l.ln2b);
   });
   return out;
@@ -689,6 +833,10 @@ export function gradNorms(grads: GPTGrads): Record<string, number> {
 /** What one real Adam step would change, without changing the model. */
 export function previewUpdate(net: GPTNet, text: string) {
   const { ids, targets } = net.pairs(text);
+  if (ids.length === 0 || targets.length === 0) {
+    const grads = likeParams(net.params);
+    return { grads, loss: NaN, deltas: maxDelta(net.params, net.params), lossAfter: NaN };
+  }
   const cache = net.forward(ids);
   const { grads, loss } = backward(net.params, net.cfg, cache, targets);
   const clone = cloneParams(net.params);

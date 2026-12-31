@@ -392,7 +392,7 @@ function StepContent(props: {
           formula="текст"
           input={<>«{trace.tokens.join("").replace(/Ġ/g, " ")}» — {trace.tokens.length} токенов после токенизации</>}
           operation={<Rich text="Текст добавляется в начало <bos> и в конец <eos>: модель учится и начинать, и заканчивать фразы." />}
-          output={<>Последовательность из {trace.ids.length} ID: [{trace.ids.join(", ")}]</>}
+          output={<><div>Полная обучающая последовательность: [{trace.sequence.join(", ")}]</div><div>Вход forward без целевого EOS: [{trace.ids.join(", ")}]</div></>}
           next="токенизация BPE"
         />
       );
@@ -403,7 +403,7 @@ function StepContent(props: {
           formula="текст → токены"
           input={<>«{trace.tokens.join("").replace(/Ġ/g, " ")}»</>}
           operation={
-            <Rich text="Словарь выучен на корпусе по самым частым парам символов. Одно слово может стать несколькими токенами, каждый токен всегда получает один и тот же ID." />
+            <Rich text="Словарь выучен только на train по самым частым парам символов. Одно слово может стать несколькими токенами, каждый известный токен всегда получает один и тот же ID." />
           }
           output={<>{trace.tokens.length} токенов, словарь из {net.bpe.vocabSize} токенов</>}
           next="присвоение ID"
@@ -459,7 +459,7 @@ function StepContent(props: {
           formula="x = E[id] + P[pos]"
           input="Векторы эмбеддингов"
           operation={
-            <Rich text="К каждому вектору прибавляется обучаемый вектор позиции. Без него «кот сидит» и «сидит кот» были бы одинаковыми." />
+            <Rich text="К каждому вектору прибавляется обучаемый вектор абсолютной позиции. Causal-маска отдельно зависит от порядка, а эти векторы дают модели явную информацию о позиции каждого токена." />
           }
         output={<>Входные векторы Transformer, {T}×{D}</>}
         next="вычисление Q, K, V"
@@ -506,16 +506,16 @@ function StepContent(props: {
       return (
         <Shell
           title="7 · Self-Attention"
-          formula="softmax(QKᵀ/√dₖ)"
+          formula="softmax(mask(QKᵀ/√dₖ))"
           input="Матрицы Q и K"
           operation={
-            <Rich text="Каждый токен сравнивает свой запрос с ключами всех токенов: получается матрица оценок. Softmax превращает её в веса, сумма которых в строке равна 100%." />
+            <Rich text="Каждый токен сравнивает свой запрос с ключами прошлых и текущего токенов. Causal-маска уже заменила запрещённые будущие оценки на −∞; softmax превращает оставшиеся оценки в веса с суммой 100% в обычной строке." />
           }
         output={<>Веса внимания: каждый токен знает, на какие предыдущие он смотрит</>}
         next="causal masking"
         >
-          <div className="mb-1 text-[11px] text-slate-400">Оценки QKᵀ/√dₖ, голова 1</div>
-          <MatView m={last.scoresRaw[0]} rows={T} cols={T} rowLabel={(i) => show(trace.tokens[i])} colLabel={(j) => show(trace.tokens[j])} />
+          <div className="mb-1 text-[11px] text-slate-400">Оценки QKᵀ/√dₖ после маски, голова 1 (−∞ — запрещено)</div>
+          <MatView m={last.scoresMasked[0]} rows={T} cols={T} rowLabel={(i) => show(trace.tokens[i])} colLabel={(j) => show(trace.tokens[j])} />
           <div className="mb-1 mt-3 text-[11px] text-slate-400">Веса внимания после softmax, голова 1</div>
           <AttnHeat attn={last.attn[0]} tokens={trace.tokens} />
         </Shell>
@@ -601,7 +601,7 @@ function StepContent(props: {
         </Shell>
       );
     case 11: {
-      const row = last.ln2Out[0];
+      const row = last.ln2Normalized[0];
       const mean = row.reduce((a, b) => a + b, 0) / row.length;
       const variance = row.reduce((a, b) => a + (b - mean) ** 2, 0) / row.length;
       return (
@@ -610,14 +610,14 @@ function StepContent(props: {
           formula="(x − mean)/√var · γ + β"
           input="Векторы перед нормализацией"
           operation={
-            <Rich text="Каждый вектор приводится к среднему 0 и дисперсии 1, затем масштабируется обучаемыми γ и β. Это стабилизирует обучение." />
+            <Rich text="Сначала каждый вектор приводится к среднему 0 и дисперсии 1. Затем обучаемые γ и β масштабируют и сдвигают его; поэтому свойства 0/1 относятся только к результату до аффинного преобразования." />
           }
-        output={<>Нормализованные векторы</>}
+        output={<>Нормализованные и аффинно преобразованные векторы</>}
         next="logits"
         >
           <p className="text-[12px] text-slate-400">
-            Для первого токена после нормализации: среднее <Num v={mean} />, дисперсия{" "}
-            <Num v={variance} /> (должны быть близки к 0 и 1).
+            Для первого токена до γ и β: среднее <Num v={mean} />, дисперсия <Num v={variance} />
+            . После аффинного преобразования среднее и дисперсия могут быть другими.
           </p>
           <MatView m={last.ln2Out} rows={T} cols={D} rowLabel={(i) => show(trace.tokens[i])} />
         </Shell>
@@ -724,21 +724,25 @@ function StepContent(props: {
       );
     }
     case 15: {
-      const p = trace.probs[lastRow][target] ?? 0;
-      const perPos = trace.targets.map((t, i) => -Math.log(Math.max(1e-12, trace.probs[i][t])));
+      const p = target === undefined ? NaN : trace.probs[lastRow][target] ?? 0;
+      const perPos = trace.targets.map((t, i) => -Math.log(Math.max(1e-12, trace.probs[i][t] ?? 1e-12)));
+      const lastLoss = perPos[lastRow] ?? NaN;
       return (
         <Shell
           title="16 · Loss"
           formula="L = −ln p(правильный токен)"
           input="Вероятности и правильные следующие токены"
           operation={
-            <Rich text="Ошибка показывает, насколько сильно модель недооценила правильный токен. Если модель уверена и права, loss близок к нулю." />
+            <Rich text="Для каждой позиции считается cross-entropy. Обучение минимизирует среднее по позициям фразы; одно последнее значение не равно среднему loss всей фразы." />
           }
-        output={<>Скалярная ошибка, которую нужно уменьшить</>}
+        output={<>Средняя ошибка по всем позициям фразы</>}
         next="backpropagation"
         >
           <p className="font-mono text-[14px] tabular-nums text-orange-200">
-            L = −ln({fmt(p)}) = {fmt(trace.loss)}
+            Последняя позиция: L = −ln({fmt(p)}) = {fmt(lastLoss)}
+          </p>
+          <p className="mt-1 font-mono text-[13px] tabular-nums text-orange-100">
+            Средний loss: {fmt(trace.loss)}
           </p>
           <div className="mt-2 flex flex-wrap gap-1.5">
             {perPos.map((l, i) => (
@@ -825,10 +829,13 @@ function Training(props: {
 }) {
   const { net, splits, history, evals, cfg, onCfg, epochs, setEpochs, onTrain, onReset, draft, setDraft, onCorpus, onRetrain } = props;
   const [vocab, setVocab] = useState(net.bpe.vocabSize);
-  const maxLoss = Math.max(0.5, ...history.map((h) => Math.max(h.train, h.val, h.test)));
+  const finiteLosses = history.flatMap((h) => [h.train, h.val, h.test]).filter(Number.isFinite);
+  const maxLoss = Math.max(0.5, ...finiteLosses);
   const pts = (key: "train" | "val" | "test") =>
     history
-      .map((h, i) => `${(i / Math.max(1, history.length - 1)) * 300},${34 - (h[key] / maxLoss) * 30}`)
+      .map((h, i) => ({ h, i }))
+      .filter(({ h }) => Number.isFinite(h[key]))
+      .map(({ h, i }) => `${(i / Math.max(1, history.length - 1)) * 300},${34 - (h[key] / maxLoss) * 30}`)
       .join(" ");
 
   const sel = (label: string, value: number, options: number[], apply: (v: number) => void) => (
@@ -872,8 +879,8 @@ function Training(props: {
           {(["train", "val", "test"] as const).map((k) => (
             <div key={k} className="rounded bg-white/5 px-1 py-1.5">
               <div className="uppercase tracking-wide text-slate-500">{k === "train" ? "train" : k === "val" ? "val" : "test"}</div>
-              <div className="font-mono tabular-nums text-slate-100">{fmt(evals[k].loss, 3)}</div>
-              <div className="font-mono tabular-nums text-slate-400">{(evals[k].accuracy * 100).toFixed(0)}%</div>
+              <div className="font-mono tabular-nums text-slate-100">{Number.isFinite(evals[k].loss) ? fmt(evals[k].loss, 3) : "—"}</div>
+              <div className="font-mono tabular-nums text-slate-400">{Number.isFinite(evals[k].accuracy) ? `${(evals[k].accuracy * 100).toFixed(0)}%` : "—"}</div>
             </div>
           ))}
         </div>
@@ -916,8 +923,7 @@ function Training(props: {
           </label>
         </div>
         <p className="mt-1 text-[11px] text-slate-500">
-          Смена архитектуры пересоздаёт веса с тем же seed. Сейчас: словарь {net.bpe.vocabSize}, параметров{" "}
-          {countParams(net)}.
+          Структурные изменения пересоздают веса с тем же seed; изменение только скорости обучения сохраняет веса и историю. Сейчас: словарь {net.bpe.vocabSize}, параметров {countParams(net)}.
         </p>
       </section>
 
@@ -942,7 +948,7 @@ function Training(props: {
           </span>
         </div>
         <p className="mt-1 text-[11px] text-slate-500">
-          Одна фраза на строку. Деление на выборки детерминировано seed, тест в обучении не участвует.
+          Одна фраза на строку. Повторы убираются, деление детерминировано seed. BPE учится только на train; val/test не влияют на словарь и веса.
         </p>
       </section>
     </div>

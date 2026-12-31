@@ -295,7 +295,7 @@ function TokenRow({ t }: { t: Token }) {
       <span className="font-mono text-[10px] text-violet-300">#{t.id}</span>
       {t.oov && (
         <span className="rounded bg-amber-400/15 px-1 text-[9px] uppercase tracking-wide text-amber-300">
-          new
+          unk
         </span>
       )}
       <span className="ml-auto truncate font-mono text-[10px] text-slate-400">
@@ -489,7 +489,7 @@ function OptLive({
       </div>
       <div className="mt-1 text-[11px] text-slate-500">
         {applied
-          ? "Веса уже сдвинуты против градиента. Посмотрите, как выросла вероятность правильного класса."
+          ? "Веса уже сдвинуты против градиента. Сравните вероятность до и после: один шаг не гарантирует её рост."
           : "На этом шаге симулятор применит SGD. Нажмите «Шаг» или дождитесь автопрогона."}
       </div>
     </Panel>
@@ -506,7 +506,7 @@ function CkptLive({ tr, color }: { tr: Trace; color: string }) {
         pred = {tr.classes[tr.predIndex]} ({(tr.probs[tr.predIndex] * 100).toFixed(1)}%) · y = {tr.label}
       </div>
       <div className="mt-2 text-[11px] text-slate-500">
-        Dropout выключен, градиенты не считаются. Веса заморожены — это режим работы готовой модели.
+        Веса не обновляются во время инференса. Оценивание не меняет словарь и датасет.
       </div>
     </Panel>
   );

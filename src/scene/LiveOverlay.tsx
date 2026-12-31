@@ -389,28 +389,32 @@ function GptCard({ step, tr, tokenOf }: { step: number; tr: GPTTrace; tokenOf: (
     }
     case 4:
       return (
-        <SceneCard step={4} gpt title="Логиты" status={HIDDEN}>
-          <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-0.5">
+        <SceneCard step={4} gpt title="Логиты (сырые оценки)" status={HIDDEN}>
+          <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-0.5">
             {top.map((c) => (
               <Fragment key={c.id}>
-                <span className="max-w-[120px] truncate font-mono text-slate-200">{show(tokenOf(c.id))}</span>
-                <span className="h-1.5 min-w-[110px] overflow-hidden rounded-full bg-white/15">
-                  <span className="block h-full rounded-full bg-sky-400" style={{ width: `${c.p * 100}%` }} />
-                </span>
-                <span className="text-right tabular-nums">{percent(c.p)}</span>
+                <span className="max-w-[220px] truncate font-mono text-slate-200">{show(tokenOf(c.id))}</span>
+                <span className="text-right tabular-nums">{fmt(tr.logits[last][c.id], 2)}</span>
               </Fragment>
             ))}
           </div>
         </SceneCard>
       );
-    case 5:
+    case 5: {
+      const target = tr.targets[last];
+      const p = target === undefined ? NaN : tr.probs[last][target] ?? 0;
+      const lastLoss = -Math.log(Math.max(1e-12, p));
       return (
         <SceneCard step={5} gpt title="Сравнение" status={OPEN}>
-          <p className="whitespace-nowrap text-[15px] tabular-nums text-orange-100">
-            L = −ln({fmt(tr.probs[last][tr.targets[last]] ?? 0)}) = <b>{fmt(tr.loss)}</b>
+          <p className="whitespace-nowrap text-[13px] tabular-nums text-orange-100">
+            Последняя позиция: −ln({fmt(p)}) = {fmt(lastLoss)}
+          </p>
+          <p className="mt-0.5 whitespace-nowrap text-[12px] tabular-nums text-orange-100">
+            Средний loss по фразе: <b>{fmt(tr.loss)}</b>
           </p>
         </SceneCard>
       );
+    }
     case 6:
       return (
         <SceneCard step={6} gpt title="Градиенты">
@@ -420,7 +424,7 @@ function GptCard({ step, tr, tokenOf }: { step: number; tr: GPTTrace; tokenOf: (
     case 7:
       return (
         <SceneCard step={7} gpt title="Шаг Adam">
-          <p className="whitespace-nowrap text-[12px] text-slate-300">все параметры сдвигаются против градиента</p>
+          <p className="whitespace-nowrap text-[12px] text-slate-300">обновление с учётом истории градиентов Adam</p>
         </SceneCard>
       );
     default:

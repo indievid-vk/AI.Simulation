@@ -57,6 +57,7 @@ export function Studio(props: StudioProps) {
   }, [classes, dataset]);
 
   const sealed = running && !revealLabel;
+  const labelValid = classes.includes(label);
 
   return (
     <div className="pointer-events-auto flex min-h-0 max-h-[42rem] w-[min(calc(100vw-1.5rem),340px)] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0a1020]/88 shadow-2xl backdrop-blur-xl">
@@ -164,6 +165,12 @@ export function Studio(props: StudioProps) {
               })}
             </div>
 
+            {!labelValid && (
+              <p className="mt-1.5 text-[10px] text-amber-300">
+                Выберите существующую метку: неизвестная метка не будет тихо заменена на класс 0.
+              </p>
+            )}
+
             <form
               className="mt-1.5 flex gap-1.5"
               onSubmit={(e) => {
@@ -209,21 +216,21 @@ export function Studio(props: StudioProps) {
           <section className="grid grid-cols-2 gap-1.5">
             <button
               onClick={onRun}
-              disabled={!phrase.trim() || running}
+              disabled={!phrase.trim() || !labelValid || running}
               className="rounded-xl bg-gradient-to-r from-sky-500 to-indigo-500 px-2 py-2 text-[11px] font-bold uppercase tracking-wide text-white shadow-lg shadow-indigo-900/40 transition hover:brightness-110 active:scale-95 disabled:opacity-40"
             >
               Прогнать
             </button>
             <button
               onClick={onTrain}
-              disabled={dataset.length === 0 || running}
+              disabled={dataset.length === 0 || !labelValid || running}
               className="rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-2 py-2 text-[11px] font-bold uppercase tracking-wide text-white shadow-lg shadow-emerald-900/40 transition hover:brightness-110 active:scale-95 disabled:opacity-40"
             >
               Обучить
             </button>
             <button
               onClick={onAddExample}
-              disabled={!phrase.trim()}
+              disabled={!phrase.trim() || !labelValid}
               className="col-span-2 rounded-xl border border-white/10 bg-white/5 px-2 py-1.5 text-[11px] text-slate-300 transition hover:bg-white/10 disabled:opacity-40"
             >
               + добавить пару (X, y) в датасет
