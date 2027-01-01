@@ -6,11 +6,12 @@ import { Studio } from "./ui/Studio";
 import { Inspector } from "./ui/Inspector";
 import { GptPipeline, Pipeline } from "./ui/Pipeline";
 import { GptStudio } from "./ui/GptStudio";
+import { GptInspector } from "./ui/GptInspector";
 import { GPT_STEPS, TransformerLab, type HistoryPoint } from "./ui/TransformerLab";
 import { SpaceWindow } from "./ui/SpaceWindow";
 import { NeuronWindow } from "./ui/NeuronWindow";
 import { STAGES } from "./data/stages";
-import { focusCheckpoint, focusFor, homeView, type Vec3 } from "./scene/layout";
+import { homeView, type Vec3 } from "./scene/layout";
 import {
   TinyNet,
   exampleSpace,
@@ -67,8 +68,8 @@ export default function App() {
   const [label, setLabel] = useState(DEFAULT_PRESET.seedLabel);
 
   const [selected, setSelected] = useState<number | null>(null);
-  /** the big window of step 3 / 4 was closed by the user */
-  const [windowClosed, setWindowClosed] = useState(false);
+  /** Detailed windows open only on an explicit request, never over the scene. */
+  const [detailWindow, setDetailWindow] = useState<null | 3 | 4>(null);
   const [hovered, setHovered] = useState<number | null>(null);
   const [running, setRunning] = useState(false);
   const [finished, setFinished] = useState(false);
@@ -290,13 +291,8 @@ export default function App() {
   }, []);
 
   const lookAt = useCallback((stageIndex: number) => {
-    if (stageIndex === CKPT_STEP) {
-      setFocus({ ...focusCheckpoint(), k: `cp-${Date.now()}` });
-      setSelected(8);
-    } else {
-      setFocus({ ...focusFor(stageIndex), k: `s${stageIndex}-${Date.now()}` });
-      setSelected(stageIndex + 1);
-    }
+    // Keep the whole process in view while the walk advances.
+    setSelected(stageIndex === CKPT_STEP ? 8 : stageIndex + 1);
   }, []);
 
   const makeTrace = useCallback(
@@ -488,6 +484,7 @@ export default function App() {
     setApplied(false);
     evalData();
     setSelected(null);
+    setDetailWindow(null);
     setFocus({ ...homeView(), k: `home-${Date.now()}` });
   }, [classes, dataset, evalData]);
 
@@ -516,39 +513,31 @@ export default function App() {
   /* ------------------------------------------------------- interactions --- */
   const pick = useCallback(
     (id: number) => {
+      // Selecting a block opens information beside the scene; it does not zoom
+      // into the block or cover the rest of the process with a modal.
+      setFocus({ ...homeView(), k: `home-${Date.now()}` });
+      setDetailWindow(null);
+      setShowHelp(false);
+
       if (appMode === "gpt") {
         setSelected(id);
         setGptStep(BLOCK_TO_STEP[id] ?? 0);
-        setLabOpen(true);
-        setShowHelp(false);
-        setFocus(
-          id === 8
-            ? { ...focusCheckpoint(), k: `cp-${Date.now()}` }
-            : { ...focusFor(id - 1), k: `s${id}-${Date.now()}` },
-        );
+        setLabOpen(false);
         return;
       }
-      // clicking the same step again reopens its window before it toggles the step off
-      const turningOff = selected === id && !(windowClosed && (id === 3 || id === 4));
-      setWindowClosed(false);
+
+      const turningOff = selected === id;
       setSelected(turningOff ? null : id);
       setRunning(false);
       runningRef.current = false;
-      setShowHelp(false);
-      if (turningOff) {
-        setFocus({ ...homeView(), k: `home-${Date.now()}` });
-      } else if (id === 8) {
-        setFocus({ ...focusCheckpoint(), k: `cp-${Date.now()}` });
-      } else {
-        setFocus({ ...focusFor(id - 1), k: `s${id}-${Date.now()}` });
-        setStep(id - 1);
-      }
+      if (!turningOff) setStep(id - 1);
     },
-    [selected, windowClosed, appMode],
+    [selected, appMode],
   );
 
   const closeCard = useCallback(() => {
     setSelected(null);
+    setDetailWindow(null);
     setFocus({ ...homeView(), k: `home-${Date.now()}` });
   }, []);
 
@@ -564,6 +553,7 @@ export default function App() {
 
   const goHome = useCallback(() => {
     setSelected(null);
+    setDetailWindow(null);
     setFocus({ ...homeView(), k: `home-${Date.now()}` });
   }, []);
 
@@ -593,6 +583,7 @@ export default function App() {
       setMeanLoss(r.meanLoss);
       setFocus({ ...homeView(), k: `home-${Date.now()}` });
       setSelected(null);
+      setDetailWindow(null);
     },
     [],
   );
@@ -636,8 +627,10 @@ export default function App() {
         el &&
         (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
       if (typing) return;
-      if (e.key === "Escape") setSelected(null);
-      else if (e.key === "ArrowRight") shift(1);
+      if (e.key === "Escape") {
+        setSelected(null);
+        setDetailWindow(null);
+      } else if (e.key === "ArrowRight") shift(1);
       else if (e.key === "ArrowLeft") shift(-1);
       else if (e.key === " ") {
         e.preventDefault();
@@ -659,24 +652,19 @@ export default function App() {
   /** Метка скрыта от модели на шагах 1–4 (0–3) и раскрывается в блоке 5 (index 4 = Loss). */
   const revealLabel = activeStep === null || activeStep >= 4;
 
-  /* big windows: open by themselves on steps 3 and 4, can be closed and reopened */
-  useEffect(() => {
-    setWindowClosed(false);
-  }, [activeStep]);
-  const spaceOpen = activeStep === 2 && selected === 3 && !windowClosed;
-  // during autoplay a step lasts about a second, too short to study a neuron
-  const neuronOpen = activeStep === 3 && selected === 4 && !running && !windowClosed;
+  /* Large detailed views are explicit dialogs, not automatic overlays. */
+  const spaceOpen = detailWindow === 3;
+  const neuronOpen = detailWindow === 4;
 
   const openWindow = (id: 3 | 4) => {
-    if (selected !== id || running) pick(id);
-    else setWindowClosed(false);
-  };
-
-  const closeWindow = () => {
-    setWindowClosed(true);
+    setSelected(id);
+    setDetailWindow(id);
     setRunning(false);
     runningRef.current = false;
+    setShowHelp(false);
   };
+
+  const closeWindow = () => setDetailWindow(null);
 
   /* the neuron window needs an input vector: take the phrase from the studio */
   useEffect(() => {
@@ -702,12 +690,20 @@ export default function App() {
   return (
     <GlossaryProvider>
     <div
-      className="relative h-screen w-screen overflow-hidden bg-[#060a14] font-sans text-white antialiased"
+      className={`relative grid min-h-screen w-full grid-cols-1 gap-2 overflow-y-auto bg-[#060a14] p-3 font-sans text-white antialiased lg:h-screen lg:min-h-[640px] lg:grid-rows-[minmax(0,1fr)_auto] lg:overflow-hidden ${
+        selected !== null
+          ? "lg:grid-cols-[minmax(0,1fr)_380px]"
+          : "lg:grid-cols-[300px_minmax(0,1fr)_340px]"
+      }`}
       onPointerDown={(e) => {
         down.current = { x: e.clientX, y: e.clientY };
       }}
     >
-      <div className="absolute inset-0 isolate z-0">
+      <div
+        className={`relative isolate z-0 max-lg:order-1 h-[58vh] min-h-[360px] min-w-0 overflow-hidden rounded-2xl border border-white/5 lg:h-auto lg:min-h-0 lg:row-start-1 ${
+          selected !== null ? "lg:col-start-1" : "lg:col-start-2"
+        }`}
+      >
       <Canvas
         shadows
         dpr={[1, 2]}
@@ -718,6 +714,7 @@ export default function App() {
           const dy = (e as MouseEvent).clientY - down.current.y;
           if (Math.hypot(dx, dy) > 8) return;
           setSelected(null);
+          setDetailWindow(null);
           setFocus({ ...homeView(), k: `home-${Date.now()}` });
         }}
       >
@@ -744,27 +741,37 @@ export default function App() {
       </div>
 
       {/* ------------------------------------------------ top bar + panels */}
-      <div className="pointer-events-none absolute inset-0 z-20 flex flex-col gap-2 p-3 md:p-5">
-        <div className="flex min-h-0 flex-1 justify-between gap-3">
+      <div className="contents">
+        <div className="contents">
         {/* left column: title, then the studio takes what is left */}
-        <div data-column="left" className={`min-h-0 min-w-0 flex-col items-start gap-2 ${selected !== null ? "hidden md:flex" : "flex"}`}>
-          <div className="pointer-events-auto w-[min(calc(100vw-1.5rem),340px)] shrink-0 rounded-2xl border border-white/10 bg-[#0a1020]/85 px-3.5 py-2.5 shadow-2xl backdrop-blur-xl">
+        <div
+          data-column="left"
+          className={`relative z-10 min-h-0 min-w-0 flex-col items-stretch gap-2 overflow-visible lg:col-start-1 lg:row-start-1 lg:overflow-hidden ${
+            selected !== null ? "hidden max-lg:order-4" : "flex max-lg:order-3"
+          }`}
+        >
+          <div className="pointer-events-auto w-full shrink-0 rounded-2xl border border-white/10 bg-[#0a1020]/85 px-3.5 py-2.5 shadow-2xl backdrop-blur-xl">
             <h1 className="text-[14px] font-extrabold uppercase leading-tight tracking-wide">
               <span className="bg-gradient-to-r from-sky-300 via-indigo-200 to-violet-300 bg-clip-text text-transparent">
-                {appMode === "gpt" ? "Transformer · языковая модель" : "MLP-классификатор · симулятор"}
+                {appMode === "gpt" ? "Transformer · генерация текста" : "MLP · классификация"}
               </span>
             </h1>
             <p className="mt-0.5 text-[11px] leading-snug text-slate-400">
               <Rich
                 text={
                   appMode === "gpt"
-                    ? "Введите начало фразы, модель предскажет следующий токен. Наведите курсор на подчёркнутый термин, чтобы увидеть объяснение."
-                    : "Задайте фразу и правильный ответ и проследите путь от токенов до обновления весов. Наведите курсор на подчёркнутый термин, чтобы увидеть объяснение."
+                    ? "Отдельный пример генерации: введите начало фразы — модель предскажет следующий токен."
+                    : "Отдельный учебный классификатор: задайте фразу и правильный ответ."
                 }
               />
             </p>
+            {showHelp && selected === null && (
+              <p className="mt-2 rounded-lg border border-sky-400/20 bg-sky-400/5 px-2 py-1.5 text-[10px] leading-snug text-sky-200/80">
+                Нажмите на блок, чтобы открыть пояснение отдельной панелью. Вся схема останется видимой.
+              </p>
+            )}
           </div>
-          <div className={`min-h-0 min-w-0 flex-col ${selected !== null ? "hidden md:flex" : "flex"}`}>
+          <div className="flex min-h-0 min-w-0 flex-col lg:flex-1">
             {appMode === "gpt" ? (
               <GptStudio
                 net={gptNet}
@@ -809,8 +816,13 @@ export default function App() {
         </div>
 
         {/* right column: telemetry, then the step card */}
-        <div data-column="right" className={`min-h-0 flex-col items-end gap-2 ${selected !== null ? "flex" : "hidden sm:flex"}`}>
-          <div className="hidden shrink-0 sm:block">
+        <div
+          data-column="right"
+          className={`relative z-10 min-h-0 min-w-0 flex-col items-stretch gap-2 overflow-visible lg:row-start-1 lg:overflow-hidden ${
+            selected !== null ? "flex max-lg:order-2 lg:col-start-2" : "flex max-lg:order-4 lg:col-start-3"
+          }`}
+        >
+          <div className="shrink-0">
             {appMode === "gpt" && gptEvals ? (
               <Telemetry
                 epoch={gptEpoch}
@@ -831,7 +843,7 @@ export default function App() {
               />
             )}
           </div>
-          <div className="flex min-h-0 min-w-0 flex-col">
+          <div className="flex min-h-0 min-w-0 flex-col lg:flex-1">
             {appMode === "mlp" && selected !== null && (
               <Inspector
                 id={selected}
@@ -846,18 +858,35 @@ export default function App() {
                 onNext={() => shift(1)}
               />
             )}
+            {appMode === "gpt" && selected !== null && (
+              <GptInspector
+                step={gptStep}
+                title={GPT_STEPS[gptStep]?.title ?? "Transformer"}
+                subtitle={GPT_STEPS[gptStep]?.short ?? "Этап обработки текста"}
+                caption={gptCaptions[selected]}
+                onClose={closeCard}
+                onPrev={() => setGptStep((s) => Math.max(0, s - 1))}
+                onNext={() => setGptStep((s) => Math.min(GPT_STEPS.length - 1, s + 1))}
+                onOpenLab={() => setLabOpen(true)}
+              />
+            )}
           </div>
         </div>
         </div>
 
       {/* bottom bar */}
-      <div className="flex shrink-0 flex-col gap-2">
+      <div
+        className={`relative z-10 col-span-full flex min-w-0 shrink-0 flex-col gap-2 lg:row-start-2 ${
+          selected !== null ? "max-lg:order-3" : "max-lg:order-2"
+        }`}
+      >
         <ModelPicker
           value={appMode}
           onChange={(model) => {
             setAppMode(model);
             setSelected(null);
             setLabOpen(false);
+            setDetailWindow(null);
             setShowHelp(true);
           }}
         />
@@ -1027,7 +1056,10 @@ export default function App() {
                 key={s.title}
                 onClick={() => {
                   setGptStep(i);
-                  setLabOpen(true);
+                  setSelected((current) => current ?? 1);
+                  setLabOpen(false);
+                  setFocus({ ...homeView(), k: `home-${Date.now()}` });
+                  setShowHelp(false);
                 }}
                 title={`${i + 1}. ${s.title}`}
                 className="group relative flex min-w-[86px] flex-1 flex-col items-center gap-0.5 rounded-xl border px-1.5 py-1.5 transition-all duration-200"
@@ -1094,21 +1126,6 @@ export default function App() {
           onClose={closeWindow}
           onTrain={() => trainEpochs(1)}
         />
-      )}
-
-      {showHelp && selected === null && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-[38%] z-10 flex justify-center px-4">
-          <div className="rounded-2xl border border-white/10 bg-[#0a1020]/75 px-5 py-3 text-center shadow-2xl backdrop-blur-xl">
-            <div className="text-[13px] font-semibold text-slate-200">
-              {appMode === "gpt" ? "Введите начало фразы и нажмите «Лаборатория»" : "Задайте фразу в Студии и нажмите «Прогнать»"}
-            </div>
-            <div className="mt-0.5 text-[11px] text-slate-400">
-              {appMode === "gpt"
-                ? "Каждый блок сцены покажет, что сеть делает с вашими словами"
-                : "Каждый блок сцены покажет, что сеть делает с вашими словами"}
-            </div>
-          </div>
-        </div>
       )}
 
     </div>

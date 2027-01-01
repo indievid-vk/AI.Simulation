@@ -60,7 +60,7 @@ export function Studio(props: StudioProps) {
   const labelValid = classes.includes(label);
 
   return (
-    <div className="pointer-events-auto flex min-h-0 max-h-[42rem] w-[min(calc(100vw-1.5rem),340px)] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0a1020]/88 shadow-2xl backdrop-blur-xl">
+    <div className="pointer-events-auto flex min-h-0 max-h-[42rem] w-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0a1020]/88 shadow-2xl backdrop-blur-xl lg:max-h-full">
       <button
         onClick={onToggle}
         className="flex shrink-0 items-center gap-2 border-b border-white/10 px-3 py-2.5 text-left"

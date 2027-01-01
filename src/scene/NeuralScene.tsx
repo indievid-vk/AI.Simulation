@@ -14,6 +14,7 @@ import {
   blockRotY,
   CHECKPOINT_POS,
   CONNECTOR_COLORS,
+  homeView,
   type Vec3,
 } from "./layout";
 import { makeGlowTexture, makeNoteTexture } from "../three/textures";
@@ -26,19 +27,22 @@ function CameraRig({
   focusKey: { pos: Vec3; target: Vec3; k: string };
   controls: React.RefObject<OrbitControlsImpl | null>;
 }) {
-  const { camera } = useThree();
+  const { camera, size } = useThree();
   const start = useRef({ pos: new THREE.Vector3(), target: new THREE.Vector3() });
   const t = useRef(1);
   const first = useRef(true);
+  const view = focusKey.k.startsWith("home")
+    ? homeView(size.width / Math.max(1, size.height))
+    : focusKey;
 
   useEffect(() => {
     const c = controls.current;
     if (first.current) {
       first.current = false;
-      camera.position.set(...focusKey.pos);
-      start.current.target.set(...focusKey.target);
+      camera.position.set(...view.pos);
+      start.current.target.set(...view.target);
       if (c) {
-        c.target.set(...focusKey.target);
+        c.target.set(...view.target);
         c.update();
       }
       t.current = 1;
@@ -47,14 +51,14 @@ function CameraRig({
     start.current.pos.copy(camera.position);
     start.current.target.copy(c?.target ?? new THREE.Vector3());
     t.current = 0;
-  }, [focusKey, camera, controls]);
+  }, [focusKey, camera, controls, size.width, size.height]);
 
   useFrame((_, dt) => {
     if (t.current >= 1) return;
     t.current = Math.min(1, t.current + dt / 1.15);
     const e = t.current < 0.5 ? 2 * t.current * t.current : 1 - Math.pow(-2 * t.current + 2, 2) / 2;
-    const dp = new THREE.Vector3(...focusKey.pos);
-    const dt2 = new THREE.Vector3(...focusKey.target);
+    const dp = new THREE.Vector3(...view.pos);
+    const dt2 = new THREE.Vector3(...view.target);
     camera.position.lerpVectors(start.current.pos, dp, e);
     if (controls.current) {
       controls.current.target.lerpVectors(start.current.target, dt2, e);
@@ -339,7 +343,8 @@ export function NeuralScene({
   const [idle, setIdle] = useState(true);
   useCursor(hovered !== null);
 
-  const dimmed = selected !== null;
+  // Keep every stage readable while an inspector is open.
+  const dimmed = false;
 
   return (
     <>

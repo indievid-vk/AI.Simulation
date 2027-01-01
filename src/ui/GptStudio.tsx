@@ -40,7 +40,7 @@ export function GptStudio({
   const show = (t: string) => t.replace(/Ġ/g, "␣");
 
   return (
-    <div className="pointer-events-auto flex max-h-[42rem] w-[min(calc(100vw-1.5rem),340px)] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0a1020]/88 shadow-2xl backdrop-blur-xl">
+    <div className="pointer-events-auto flex min-h-0 max-h-[42rem] w-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0a1020]/88 shadow-2xl backdrop-blur-xl lg:max-h-full">
       <div className="flex items-center gap-2 border-b border-white/10 px-3 py-2.5">
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-cyan-500/30 text-sm">GPT</span>
         <div className="min-w-0 flex-1">

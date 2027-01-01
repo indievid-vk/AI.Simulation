@@ -18,6 +18,8 @@ export function blockRotY(i: number) {
 
 const CAMERA_HOME: Vec3 = [0, 12.5, 21.5];
 const TARGET_HOME: Vec3 = [0, 1.8, -0.6];
+const HOME_FOV_RADIANS = (46 * Math.PI) / 180;
+const HOME_MIN_WIDTH = 34;
 
 export function focusFor(i: number): { pos: Vec3; target: Vec3 } {
   const [x, , z] = blockPos(i);
@@ -31,8 +33,23 @@ export function focusCheckpoint(): { pos: Vec3; target: Vec3 } {
   return { pos: [4.5, 5.6, 0.5], target: [0, 1.6, CHECKPOINT_POS[2]] };
 }
 
-export function homeView(): { pos: Vec3; target: Vec3 } {
-  return { pos: CAMERA_HOME, target: TARGET_HOME };
+export function homeView(aspect = 1.6): { pos: Vec3; target: Vec3 } {
+  const safeAspect = Number.isFinite(aspect) && aspect > 0 ? aspect : 1.6;
+  const baseDistance = Math.hypot(
+    CAMERA_HOME[0] - TARGET_HOME[0],
+    CAMERA_HOME[1] - TARGET_HOME[1],
+    CAMERA_HOME[2] - TARGET_HOME[2],
+  );
+  // Fit the complete row of blocks into narrower canvases as well.
+  const horizontalHalfTangent = Math.tan(HOME_FOV_RADIANS / 2) * safeAspect;
+  const distance = Math.max(baseDistance, HOME_MIN_WIDTH / (2 * horizontalHalfTangent));
+  const scale = distance / baseDistance;
+  const pos: Vec3 = [
+    TARGET_HOME[0] + (CAMERA_HOME[0] - TARGET_HOME[0]) * scale,
+    TARGET_HOME[1] + (CAMERA_HOME[1] - TARGET_HOME[1]) * scale,
+    TARGET_HOME[2] + (CAMERA_HOME[2] - TARGET_HOME[2]) * scale,
+  ];
+  return { pos, target: TARGET_HOME };
 }
 
 export const CONNECTOR_COLORS = {
