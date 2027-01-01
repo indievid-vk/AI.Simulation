@@ -7,6 +7,7 @@ import type { GPTConfig, GPTNet, SplitData } from "../sim/transformer";
 import type { HistoryPoint } from "./TransformerLab";
 import { MatrixTable } from "./MatrixTable";
 import { EmbeddingMatrixWindow, NeuronParametersWindow } from "./ModelWindows";
+import { TransformerScene } from "../scene/TransformerScene";
 
 const show = tokenLabel;
 
@@ -322,6 +323,7 @@ export function TransformerHome({
   onOpenLab: () => void;
 }) {
   const [selected, setSelected] = useState<FlowStageId>("vectors");
+  const [sceneMode, setSceneMode] = useState<"3d" | "flat">("3d");
   const [dialog, setDialog] = useState<"embeddings" | "parameters" | null>(null);
   const [mode, setMode] = useState<"greedy" | "sample">("greedy");
   const [temperature, setTemperature] = useState(1);
@@ -364,7 +366,13 @@ export function TransformerHome({
                   <h2 className="text-[15px] font-bold text-white">Схема одного прохода</h2>
                   <p className="mt-1 text-[11px] text-slate-500">Нажмите на блок, чтобы увидеть детали в отдельной панели</p>
                 </div>
-                <span className="rounded-lg bg-white/[0.04] px-2.5 py-1 font-mono text-[10px] text-slate-400">текст → ID → E[id] + P[pos] → softmax</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-lg bg-white/[0.04] px-2.5 py-1 font-mono text-[10px] text-slate-400">текст → ID → E[id] + P[pos] → softmax</span>
+                  <div role="group" aria-label="Вид схемы" className="flex rounded-lg border border-white/10 bg-white/[0.03] p-0.5">
+                    <button type="button" onClick={() => setSceneMode("3d")} aria-pressed={sceneMode === "3d"} className={`rounded-md px-2.5 py-1 text-[10px] font-semibold ${sceneMode === "3d" ? "bg-cyan-400/20 text-cyan-100" : "text-slate-400"}`}>3D</button>
+                    <button type="button" onClick={() => setSceneMode("flat")} aria-pressed={sceneMode === "flat"} className={`rounded-md px-2.5 py-1 text-[10px] font-semibold ${sceneMode === "flat" ? "bg-cyan-400/20 text-cyan-100" : "text-slate-400"}`}>Плоская</button>
+                  </div>
+                </div>
               </div>
 
               <label className="mt-4 block">
@@ -379,7 +387,30 @@ export function TransformerHome({
                 />
               </label>
 
-              <div className="mt-4"><FlowSchema net={net} flow={flow} selected={selected} onSelect={setSelected} /></div>
+              <div className="mt-4">
+                {sceneMode === "3d" ? (
+                  <>
+                    <TransformerScene flow={flow} net={net} selected={selected} onSelect={setSelected} />
+                    <div className="mt-2 grid grid-cols-2 gap-1 sm:grid-cols-5" aria-label="Выбор блока 3D-схемы">
+                      {FLOW_STAGES.map((stage) => (
+                        <button
+                          key={stage.id}
+                          type="button"
+                          data-flow-stage={stage.id}
+                          aria-pressed={selected === stage.id}
+                          onClick={() => setSelected(stage.id)}
+                          className={`min-w-0 truncate rounded-lg border px-2 py-1.5 text-left text-[9px] transition sm:text-[10px] ${selected === stage.id ? "border-cyan-300/60 bg-cyan-400/15 text-cyan-100" : "border-white/10 bg-white/[0.03] text-slate-400 hover:bg-white/[0.07]"}`}
+                          title={stage.title}
+                        >
+                          <span className="mr-1 font-mono opacity-60">{stage.number}</span>{stage.title}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <FlowSchema net={net} flow={flow} selected={selected} onSelect={setSelected} />
+                )}
+              </div>
 
               <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-white/10 pt-4">
                 <div className="flex rounded-xl border border-white/10 bg-white/[0.03] p-1">
