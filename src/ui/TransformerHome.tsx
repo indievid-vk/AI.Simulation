@@ -422,7 +422,7 @@ export function TransformerHome({
                 )}
                 <button type="button" disabled={!text.trim()} onClick={() => {
                   const result = net.generate(text, 10, mode, temperature, 5);
-                  setGenerated(net.decode(result.ids));
+                  setGenerated(net.decode(result.steps.map((step) => step.id)));
                 }} className="ml-auto rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-500 px-4 py-2 text-[11px] font-bold text-white shadow-lg shadow-cyan-950/20 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40">Продолжить на 10 токенов</button>
               </div>
               {generated !== null && <p className="mt-3 break-words rounded-xl border border-cyan-300/20 bg-cyan-400/[0.07] px-3 py-2.5 text-[13px] leading-relaxed text-cyan-50">«{generated}»</p>}

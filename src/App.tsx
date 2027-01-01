@@ -10,8 +10,9 @@ import {
   type SplitData,
 } from "./sim/transformer";
 import { GlossaryProvider } from "./ui/Terms";
-import { TransformerHome } from "./ui/TransformerHome";
+import { LearningHome } from "./ui/LearningHome";
 import { TransformerLab, type HistoryPoint } from "./ui/TransformerLab";
+import { contentPairs } from "./sim/learning";
 
 const INITIAL_SPLITS = splitCorpus(DEFAULT_CORPUS, DEFAULT_GPT.seed);
 
@@ -23,7 +24,7 @@ export default function App() {
   }
   const net = netRef.current;
 
-  const [text, setText] = useState("кот сидит на");
+  const [text, setText] = useState("кот сидит на окне");
   const [cfg, setCfg] = useState<GPTConfig>(DEFAULT_GPT);
   const [corpus, setCorpus] = useState<string[]>(DEFAULT_CORPUS);
   const [splits, setSplits] = useState<SplitData>(INITIAL_SPLITS);
@@ -53,6 +54,14 @@ export default function App() {
     }
     setEpoch(epochRef.current);
     setHistory((current) => [...current, ...points]);
+    setVersion((value) => value + 1);
+  }, []);
+
+  const trainContent = useCallback((text: string) => {
+    const net = netRef.current!;
+    const { ids, targets } = contentPairs(net, text);
+    if (ids.length === 0 || targets.length === 0) return;
+    net.trainPairs(ids, targets);
     setVersion((value) => value + 1);
   }, []);
 
@@ -126,20 +135,16 @@ export default function App() {
           />
         </div>
       ) : (
-        <TransformerHome
+        <LearningHome
           net={net}
           version={version}
           text={text}
           onText={setText}
-          cfg={cfg}
-          corpus={corpus}
-          splits={splits}
           epoch={epoch}
           history={history}
-          onCfg={changeCfg}
           onTrain={train}
           onReset={reset}
-          onCorpus={changeCorpus}
+          onTrainContent={trainContent}
           onOpenLab={() => setLabOpen(true)}
         />
       )}

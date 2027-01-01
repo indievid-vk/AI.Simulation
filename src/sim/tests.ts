@@ -14,6 +14,13 @@ import {
 } from "./transformer";
 import { cloneParams, softmaxRows } from "./linalg";
 import { inferenceFlow } from "./flow";
+import {
+  DEFAULT_GENERALIZATION_SETS,
+  captureTrainingCycle,
+  contentPairs,
+  runGeneralizationExperiment,
+  validateGeneralizationSets,
+} from "./learning";
 import { fmt, type Mat, type Vec } from "./math";
 
 export interface TestResult {
@@ -498,6 +505,96 @@ export function runTests(): TestResult[] {
       "Схема использует E[id] для каждого токена инференса",
       rowsMatch && noArtificialEos && visual.tokens.length === visual.ids.length,
       `токенов ${visual.ids.length}, матрица E ${net.params.E.length}×${net.cfg.dModel}`,
+    );
+  }
+
+  /* 25 · visible training cycle has a content target and does not mutate live weights */
+  {
+    const learner = smallNet(17);
+    const before = JSON.stringify(learner.params);
+    const cycle = captureTrainingCycle(learner, "кот ловит мышь");
+    const eos = learner.bpe.vocab.get(EOS);
+    const targetFree = !("targets" in cycle.beforeFlow) && !("loss" in cycle.beforeFlow);
+    check(
+      "Training preview: content target отдельно, live-веса не меняются",
+      cycle.modelUnchanged && before === JSON.stringify(learner.params) && cycle.target.id !== eos && targetFree,
+      `target=${cycle.target.token}, modelUnchanged=${cycle.modelUnchanged}, targetFree=${targetFree}`,
+    );
+  }
+
+  /* 26 · preview and an explicit trainPairs update follow the same Adam trajectory */
+  {
+    const learner = smallNet(23);
+    const cycle = captureTrainingCycle(learner, "кот ловит мышь");
+    const { ids, targets } = contentPairs(learner, "кот ловит мышь");
+    learner.trainPairs(ids, targets);
+    const same = JSON.stringify(learner.params) === JSON.stringify(cycle.afterParams);
+    check(
+      "Adam preview совпадает с реальным trainPairs update",
+      same && learner.steps === 1,
+      `params equal=${same}, steps=${learner.steps}`,
+    );
+  }
+
+  /* 27 · inference and generation never update parameters or training step */
+  {
+    const learner = smallNet(31);
+    const before = JSON.stringify(learner.params);
+    const steps = learner.steps;
+    const flow = inferenceFlow(learner, "кот сидит");
+    learner.nextDistribution("кот сидит");
+    learner.generate("кот сидит", 3, "sample");
+    const targetFree = !("targets" in flow) && !("loss" in flow);
+    check(
+      "Inference/generation сохраняют weights и step counter",
+      before === JSON.stringify(learner.params) && steps === learner.steps && targetFree && flow.layers.length > 0,
+      `weights unchanged=${before === JSON.stringify(learner.params)}, steps=${learner.steps}, layers=${flow.layers.length}`,
+    );
+  }
+
+  /* 28 · generalization experiment is train-only and all evaluations are read-only */
+  {
+    const sets = DEFAULT_GENERALIZATION_SETS;
+    const result = runGeneralizationExperiment(sets.train, sets.holdout, sets.novel, 8, 7);
+    const expectedBpe = trainBpe(sets.train, 96);
+    const sameBpe = JSON.stringify([...result.bpe.vocab.entries()]) === JSON.stringify([...expectedBpe.vocab.entries()])
+      && JSON.stringify(result.bpe.merges) === JSON.stringify(expectedBpe.merges);
+    const finite = Object.values(result.metrics).every((metric) => Number.isFinite(metric.loss) && Number.isFinite(metric.accuracy));
+    const last = result.history[result.history.length - 1];
+    const consistent = last.train === result.metrics.train.loss && last.holdout === result.metrics.holdout.loss && last.novel === result.metrics.novel.loss;
+    check(
+      "Generalization: BPE train-only, evaluation read-only, реальные metrics",
+      result.evaluationReadOnly && result.tokenizerTrainOnly && sameBpe && finite && consistent && result.history.length === 9,
+      `readOnly=${result.evaluationReadOnly}, bpeTrainOnly=${result.tokenizerTrainOnly}, epochs=${result.history.length - 1}, train loss ${result.history[0].train.toFixed(3)} → ${last.train.toFixed(3)}`,
+    );
+  }
+
+  /* 29 · normalized duplicate leakage is rejected across all three sets */
+  {
+    const overlap = validateGeneralizationSets(["Кот ловит мышь"], ["кот  ловит мышь"], ["собака ловит мяч"]);
+    const duplicate = validateGeneralizationSets(["a", "A"], ["b"], ["c"]);
+    const valid = validateGeneralizationSets(["a"], ["b"], ["c"]);
+    check(
+      "Generalization sets reject normalized overlap and duplicates",
+      overlap !== null && duplicate !== null && valid === null,
+      `overlap=${overlap ?? "нет"}, duplicate=${duplicate ?? "нет"}, valid=${valid ?? "да"}`,
+    );
+  }
+
+  /* 30 · unseen holdout/novel symbols cannot enter the train-only BPE */
+  {
+    const train = ["кот ловит мышь"];
+    const holdout = ["собака 🚀"];
+    const novel = ["птица 🌟"];
+    const result = runGeneralizationExperiment(train, holdout, novel, 1, 7);
+    const expected = trainBpe(train, 96);
+    const same = JSON.stringify([...result.bpe.vocab.entries()]) === JSON.stringify([...expected.vocab.entries()])
+      && JSON.stringify(result.bpe.merges) === JSON.stringify(expected.merges);
+    const leaked = [...result.bpe.vocab.keys()].some((token) => token.includes("🚀") || token.includes("🌟"));
+    check(
+      "Holdout/novel symbols не попадают в train-only BPE",
+      same && !leaked && result.evaluationReadOnly,
+      `sameTrainBpe=${same}, leaked=${leaked}, readOnly=${result.evaluationReadOnly}`,
     );
   }
 

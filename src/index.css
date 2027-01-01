@@ -26,12 +26,32 @@ canvas {
   touch-action: none;
 }
 
+/* Keep Cyrillic input in its actual lowercase form in every browser. */
+input,
+textarea {
+  font-family: Arial, sans-serif;
+  font-synthesis: none;
+}
+
 /* line clamping helper for narrow panels */
 .line-clamp-2 {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+@keyframes token-reveal {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.token-reveal {
+  animation: token-reveal 320ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .token-reveal { animation: none; }
 }
 
 /* compact range sliders */

@@ -16,6 +16,7 @@ export interface FlowPathProps {
   dimmed?: boolean;
   dashed?: boolean;
   pulse?: boolean;
+  paused?: boolean;
 }
 
 export function FlowPath({
@@ -29,6 +30,7 @@ export function FlowPath({
   dimmed = false,
   dashed = false,
   pulse = false,
+  paused = false,
 }: FlowPathProps) {
   const movers = useRef<THREE.InstancedMesh>(null);
   const tube = useRef<THREE.Mesh>(null);
@@ -62,6 +64,7 @@ export function FlowPath({
   );
 
   useFrame(({ clock }) => {
+    if (paused) return;
     const t = clock.elapsedTime;
     if (movers.current) {
       const n = count;

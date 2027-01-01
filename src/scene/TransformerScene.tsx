@@ -12,22 +12,47 @@ import { makeBadgeTexture, makeNoteTexture, makeTitleTexture } from "../three/te
 
 type Vec3 = [number, number, number];
 
-function captionFor(stage: FlowStage, net: GPTNet, flow: InferenceFlow): string[] {
+interface SceneCaptionOptions {
+  training?: boolean;
+  afterFlow?: InferenceFlow;
+  selectedToken?: number;
+  head?: number;
+  gradientNorm?: number;
+}
+
+function captionFor(stage: FlowStage, net: GPTNet, flow: InferenceFlow, options: SceneCaptionOptions = {}): string[] {
+  const tokenIndex = Math.max(0, Math.min(options.selectedToken ?? 0, flow.tokens.length - 1));
   if (stage.id === "phrase") {
-    return [`«${flow.text.trim() || "Введите фразу"}»`, `${flow.text.length} символов`];
+    return [`«${flow.text.trim() || "Введите фразу"}»`, options.training ? "training cycle · target отдельно" : "inference · только forward"];
   }
   if (stage.id === "tokens") {
-    return flow.tokens.slice(0, 3).map((token, index) => `${tokenLabel(token)} · #${flow.ids[index]}`);
+    const token = flow.tokens[tokenIndex];
+    return [`${tokenLabel(token)} · #${flow.ids[tokenIndex]}`, `выбран токен ${tokenIndex + 1} из ${flow.tokens.length}`];
   }
   if (stage.id === "vectors") {
-    const first = flow.embeddings[0]?.slice(0, 3).map((value) => fmt(value, 2)).join(" ") ?? "—";
-    return [`${flow.embeddings.length} × ${net.cfg.dModel} векторов`, first];
+    const e = flow.embeddings[tokenIndex]?.slice(0, 3).map((value) => fmt(value, 2)).join(" ") ?? "—";
+    const p = flow.positions[tokenIndex]?.slice(0, 2).map((value) => fmt(value, 2)).join(" ") ?? "—";
+    return [`E[id] ${e}`, `P[pos] ${p} · E+P`];
   }
   if (stage.id === "transformer") {
-    return [`attention · ${net.cfg.nHeads} голов`, `FFN · ${net.cfg.dFF} нейронов`];
+    const layer = flow.layers[flow.layers.length - 1];
+    const q = layer?.Q[tokenIndex]?.[0] ?? 0;
+    const k = layer?.K[tokenIndex]?.[0] ?? 0;
+    const v = layer?.V[tokenIndex]?.[0] ?? 0;
+    const lines = [`Q/K/V · голова ${(options.head ?? 0) + 1}`, `Q ${fmt(q, 2)} · K ${fmt(k, 2)} · V ${fmt(v, 2)}`];
+    if (options.training) lines.push(`‖∇ Q,K,V‖ ${fmt(options.gradientNorm ?? 0, 3)}`);
+    else lines.push(`attention · ${net.cfg.nHeads} голов · FFN ${net.cfg.dFF}`);
+    return lines;
   }
   const best = flow.candidates[0];
-  return best ? [`${tokenLabel(best.token)} · ${(best.prob * 100).toFixed(1)}%`, `ID ${best.id}`] : ["Введите фразу"];
+  if (options.training && options.afterFlow) {
+    const after = options.afterFlow.candidates[0];
+    return [
+      `до: ${best ? `${tokenLabel(best.token)} ${(best.prob * 100).toFixed(2)}%` : "—"}`,
+      `после: ${after ? `${tokenLabel(after.token)} ${(after.prob * 100).toFixed(2)}%` : "—"}`,
+    ];
+  }
+  return best ? [`${tokenLabel(best.token)} · ${(best.prob * 100).toFixed(1)}%`, `ID ${best.id} · real softmax`] : ["Введите фразу"];
 }
 
 function FlowGlyph({ stage, flow }: { stage: FlowStage; flow: InferenceFlow }) {
@@ -122,6 +147,8 @@ function FlowBlock({
   flow,
   net,
   onSelect,
+  captionOptions,
+  paused = false,
 }: {
   stage: FlowStage;
   index: number;
@@ -130,11 +157,13 @@ function FlowBlock({
   flow: InferenceFlow;
   net: GPTNet;
   onSelect: (id: FlowStageId) => void;
+  captionOptions: SceneCaptionOptions;
+  paused?: boolean;
 }) {
   const group = useRef<THREE.Group>(null);
   const shell = useRef<THREE.Mesh>(null);
   const [hovered, setHovered] = useState(false);
-  const caption = captionFor(stage, net, flow);
+  const caption = captionFor(stage, net, flow, captionOptions);
   const captionKey = caption.join("|");
   const title = useMemo(() => makeTitleTexture(stage.title, stage.subtitle, stage.color), [stage]);
   const badge = useMemo(() => makeBadgeTexture(index + 1, stage.color), [index, stage.color]);
@@ -146,7 +175,7 @@ function FlowBlock({
     const target = selected ? 1.08 : hovered ? 1.04 : 1;
     const scale = THREE.MathUtils.lerp(group.current.scale.x, target, 0.09);
     group.current.scale.setScalar(scale);
-    group.current.position.y = Math.sin(clock.elapsedTime * 0.8 + index * 1.4) * 0.045;
+    group.current.position.y = paused ? 0 : Math.sin(clock.elapsedTime * 0.8 + index * 1.4) * 0.045;
     if (shell.current) {
       const material = shell.current.material as THREE.MeshStandardMaterial;
       material.opacity = THREE.MathUtils.lerp(material.opacity, selected ? 0.34 : hovered ? 0.27 : 0.17, 0.08);
@@ -211,25 +240,54 @@ function FlowBlock({
   );
 }
 
-function CameraRig({ compact }: { compact: boolean }) {
+function CameraRig({ compact, zoom }: { compact: boolean; zoom: number }) {
   const controls = useRef<OrbitControlsImpl | null>(null);
   const { camera, size } = useThree();
+  const baseDistance = useRef(20);
+  const desiredDistance = useRef(20);
+  const target = useRef<Vec3>(compact ? [0, 2, 0] : [0, 1.4, 0]);
+  const layout = useRef("");
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+
   useEffect(() => {
     const aspect = size.width / Math.max(1, size.height);
-    const baseDistance = Math.hypot(4.6, 10);
-    const distance = compact
-      ? 26
-      : Math.max(baseDistance, 12.8 / (Math.tan((42 * Math.PI) / 360) * aspect));
-    const scale = distance / baseDistance;
-    const position: Vec3 = compact ? [0, 3, distance] : [0, 1.4 + 4.6 * scale, 10 * scale];
-    const target: Vec3 = compact ? [0, 2, 0] : [0, 1.4, 0];
-    camera.position.set(...position);
-    camera.lookAt(...target);
+    const base = Math.hypot(4.6, 10);
+    const distance = compact ? 26 : Math.max(base, 12.8 / (Math.tan((42 * Math.PI) / 360) * aspect));
+    baseDistance.current = distance;
+    desiredDistance.current = distance / zoomRef.current;
+    const nextTarget: Vec3 = compact ? [0, 2, 0] : [0, 1.4, 0];
+    target.current = nextTarget;
+    const key = `${compact}-${size.width}-${size.height}`;
+    if (layout.current !== key) {
+      layout.current = key;
+      const scale = distance / base;
+      const position: Vec3 = compact ? [0, 3, desiredDistance.current] : [0, 1.4 + 4.6 * scale, 10 * scale / zoomRef.current];
+      camera.position.set(...position);
+      camera.lookAt(...nextTarget);
+    }
     if (controls.current) {
-      controls.current.target.set(...target);
+      controls.current.target.set(...nextTarget);
       controls.current.update();
     }
   }, [compact, camera, size.width, size.height]);
+
+  useEffect(() => { desiredDistance.current = baseDistance.current / zoom; }, [zoom]);
+
+  useFrame(() => {
+    const goal = new THREE.Vector3(...target.current);
+    const offset = camera.position.clone().sub(goal);
+    const currentDistance = offset.length();
+    const nextDistance = THREE.MathUtils.lerp(currentDistance, desiredDistance.current, 0.12);
+    if (Math.abs(nextDistance - currentDistance) > 0.001) {
+      offset.setLength(nextDistance);
+      camera.position.copy(goal).add(offset);
+    }
+    if (controls.current) {
+      controls.current.target.copy(goal);
+      controls.current.update();
+    }
+  });
 
   return (
     <OrbitControls
@@ -238,8 +296,8 @@ function CameraRig({ compact }: { compact: boolean }) {
       enableDamping
       dampingFactor={0.08}
       enablePan={false}
-      minDistance={8}
-      maxDistance={42}
+      minDistance={4}
+      maxDistance={60}
       maxPolarAngle={Math.PI / 2.08}
       minPolarAngle={0.18}
       target={compact ? [0, 2, 0] : [0, 1.4, 0]}
@@ -247,11 +305,15 @@ function CameraRig({ compact }: { compact: boolean }) {
   );
 }
 
-function SceneContent({ flow, net, selected, onSelect }: {
+function SceneContent({ flow, net, selected, onSelect, captionOptions, training, paused, zoom }: {
   flow: InferenceFlow;
   net: GPTNet;
   selected: FlowStageId;
   onSelect: (id: FlowStageId) => void;
+  captionOptions: SceneCaptionOptions;
+  training: boolean;
+  paused: boolean;
+  zoom: number;
 }) {
   const { size } = useThree();
   const compact = size.width < 640;
@@ -291,62 +353,101 @@ function SceneContent({ flow, net, selected, onSelect }: {
             <planeGeometry args={[80, 80]} />
             <meshStandardMaterial color="#080d1a" roughness={0.85} metalness={0.15} />
           </mesh>
-          <Grid
-            position={[0, 0.01, 0]}
-            args={[60, 60]}
-            cellSize={1}
-            cellThickness={0.6}
-            cellColor="#101b31"
-            sectionSize={5}
-            sectionThickness={1.1}
-            sectionColor="#172554"
-            fadeDistance={45}
-            fadeStrength={1.8}
-            infiniteGrid
-          />
+          <Grid position={[0, 0.01, 0]} args={[60, 60]} cellSize={1} cellThickness={0.6} cellColor="#101b31" sectionSize={5} sectionThickness={1.1} sectionColor="#172554" fadeDistance={45} fadeStrength={1.8} infiniteGrid />
           <ContactShadows position={[0, 0.03, 0]} opacity={0.55} scale={42} blur={2.6} far={7} resolution={512} color="#000814" />
         </>
       )}
       {connectors.map((points, index) => (
-        <FlowPath
-          key={index}
-          points={points}
-          color={FLOW_STAGES[index + 1].color}
-          count={8}
-          speed={0.22}
-          active={selected === FLOW_STAGES[index + 1].id}
-        />
+        <group key={index}>
+          <FlowPath points={points} color={FLOW_STAGES[index + 1].color} count={8} speed={0.22} active={!training && selected === FLOW_STAGES[index + 1].id} dimmed={training} paused={paused} />
+          {training && <FlowPath points={points} color="#fb7185" count={5} speed={0.16} reverse active radius={0.022} paused={paused} />}
+        </group>
       ))}
       {FLOW_STAGES.map((stage, index) => (
-        <FlowBlock
-          key={stage.id}
-          stage={stage}
-          index={index}
-          position={positions[index]}
-          selected={selected === stage.id}
-          flow={flow}
-          net={net}
-          onSelect={onSelect}
-        />
+        <FlowBlock key={stage.id} stage={stage} index={index} position={positions[index]} selected={selected === stage.id} flow={flow} net={net} onSelect={onSelect} captionOptions={captionOptions} paused={paused} />
       ))}
-      <CameraRig compact={compact} />
+      <CameraRig compact={compact} zoom={zoom} />
     </>
   );
 }
 
-export function TransformerScene({ flow, net, selected, onSelect }: {
+export function TransformerScene({
+  flow,
+  net,
+  selected,
+  onSelect,
+  afterFlow,
+  training = false,
+  selectedToken = 0,
+  head = 0,
+  gradientNorm = 0,
+  step,
+  onStep,
+  playing,
+  onPlaying,
+  paused,
+}: {
   flow: InferenceFlow;
   net: GPTNet;
-  selected: FlowStageId;
-  onSelect: (id: FlowStageId) => void;
+  selected?: FlowStageId;
+  onSelect?: (id: FlowStageId) => void;
+  afterFlow?: InferenceFlow;
+  training?: boolean;
+  selectedToken?: number;
+  head?: number;
+  gradientNorm?: number;
+  step?: number;
+  onStep?: (step: number) => void;
+  playing?: boolean;
+  onPlaying?: (playing: boolean) => void;
+  paused?: boolean;
 }) {
+  const [internalPlaying, setInternalPlaying] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const isPlaying = playing ?? internalPlaying;
+  const selectedId = selected ?? FLOW_STAGES[Math.max(0, Math.min(FLOW_STAGES.length - 1, step ?? 0))].id;
+  const selectedIndex = Math.max(0, FLOW_STAGES.findIndex((stage) => stage.id === selectedId));
+  const animationPaused = paused ?? (playing === undefined ? false : !isPlaying);
+
+  const selectIndex = (index: number) => {
+    const next = Math.max(0, Math.min(FLOW_STAGES.length - 1, index));
+    if (onStep) onStep(next);
+    else onSelect?.(FLOW_STAGES[next].id);
+  };
+  const selectStage = (id: FlowStageId) => {
+    const index = FLOW_STAGES.findIndex((stage) => stage.id === id);
+    onSelect?.(id);
+    if (onStep) onStep(index);
+  };
+  const setPlaying = (value: boolean) => {
+    if (onPlaying) onPlaying(value);
+    else setInternalPlaying(value);
+  };
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    const timer = window.setInterval(() => selectIndex((selectedIndex + 1) % FLOW_STAGES.length), 1800);
+    return () => window.clearInterval(timer);
+  }, [isPlaying, selectedIndex, onStep, onSelect]);
+
   return (
-    <div className="relative h-[360px] w-full overflow-hidden rounded-xl border border-white/10 bg-[#070d19] md:h-[410px]" data-transformer-scene>
+    <div className="relative h-[360px] w-full overflow-hidden rounded-xl border border-white/10 bg-[#070d19] md:h-[410px]" data-transformer-scene data-scene-step={selectedIndex + 1} data-scene-playing={isPlaying} data-scene-training={training}>
       <Canvas shadows dpr={[1, 1.5]} camera={{ position: [0, 9.5, 19], fov: 42 }} gl={{ antialias: true }}>
-        <SceneContent flow={flow} net={net} selected={selected} onSelect={onSelect} />
+        <SceneContent flow={flow} net={net} selected={selectedId} onSelect={selectStage} captionOptions={{ training, afterFlow, selectedToken, head, gradientNorm }} training={training} paused={animationPaused} zoom={zoom} />
       </Canvas>
       <div className="pointer-events-none absolute left-3 top-3 hidden rounded-lg border border-white/10 bg-[#070d19]/75 px-2.5 py-1.5 text-[10px] text-slate-400 backdrop-blur-sm md:block">
         3D · перетащите для вращения · колесо — масштаб
+      </div>
+      <div className="absolute inset-x-2 bottom-2 flex flex-wrap items-center gap-1 rounded-lg border border-white/10 bg-[#070d19]/85 p-1.5 backdrop-blur-sm">
+        <button type="button" aria-label="Назад по шагам 3D" onClick={() => selectIndex(selectedIndex - 1)} disabled={selectedIndex === 0} className="rounded-md bg-white/5 px-2 py-1 text-[11px] text-slate-200 disabled:opacity-30">←</button>
+        <button type="button" aria-label={isPlaying ? "Пауза анимации" : "Запустить шаги"} onClick={() => setPlaying(!isPlaying)} className="rounded-md bg-cyan-400/20 px-2 py-1 text-[11px] text-cyan-100">{isPlaying ? "⏸" : "▶"}</button>
+        <button type="button" aria-label="Вперёд по шагам 3D" onClick={() => selectIndex(selectedIndex + 1)} disabled={selectedIndex === FLOW_STAGES.length - 1} className="rounded-md bg-white/5 px-2 py-1 text-[11px] text-slate-200 disabled:opacity-30">→</button>
+        <span className="px-1 font-mono text-[10px] text-slate-400">{selectedIndex + 1}/{FLOW_STAGES.length}</span>
+        <div className="ml-auto flex items-center gap-1">
+          <button type="button" aria-label="Приблизить 3D" onClick={() => setZoom((value) => Math.min(2, value + 0.15))} className="rounded-md bg-white/5 px-2 py-1 text-[12px] text-slate-200">+</button>
+          <button type="button" aria-label="Отдалить 3D" onClick={() => setZoom((value) => Math.max(0.65, value - 0.15))} className="rounded-md bg-white/5 px-2 py-1 text-[12px] text-slate-200">−</button>
+          <button type="button" aria-label="Сбросить zoom 3D" onClick={() => setZoom(1)} className="rounded-md bg-white/5 px-2 py-1 text-[9px] text-slate-400">zoom</button>
+        </div>
       </div>
     </div>
   );

@@ -174,7 +174,7 @@ export interface GPTTrace {
   accuracy: number;
 }
 
-interface LayerCache {
+export interface LayerCache {
   xIn: Mat;
   ln1: LNCache;
   a: Mat;
@@ -577,15 +577,20 @@ export class GPTNet {
     };
   }
 
-  /** One real training step on one text. Returns the loss before the update. */
-  trainOn(text: string): number {
-    const { ids, targets } = this.pairs(text);
-    if (ids.length === 0) return NaN;
+  /** Apply one real update to explicit input/target pairs. */
+  trainPairs(ids: number[], targets: number[]): number {
+    if (ids.length === 0 || targets.length === 0) return NaN;
     const cache = this.forward(ids);
     const { grads, loss } = backward(this.params, this.cfg, cache, targets);
     adamStep(this.params, grads, this.adam, this.cfg.lr);
     this.steps += 1;
     return loss;
+  }
+
+  /** One real training step on one text. Returns the loss before the update. */
+  trainOn(text: string): number {
+    const { ids, targets } = this.pairs(text);
+    return this.trainPairs(ids, targets);
   }
 
   trainEpoch(texts: string[]): number {
@@ -830,9 +835,8 @@ export function gradNorms(grads: GPTGrads): Record<string, number> {
   return out;
 }
 
-/** What one real Adam step would change, without changing the model. */
-export function previewUpdate(net: GPTNet, text: string) {
-  const { ids, targets } = net.pairs(text);
+/** Preview one real Adam step for explicit input/target pairs. */
+export function previewUpdatePairs(net: GPTNet, ids: number[], targets: number[]) {
   if (ids.length === 0 || targets.length === 0) {
     const grads = likeParams(net.params);
     return { grads, loss: NaN, deltas: maxDelta(net.params, net.params), lossAfter: NaN };
@@ -845,6 +849,12 @@ export function previewUpdate(net: GPTNet, text: string) {
   const deltas = maxDelta(net.params, clone);
   const after = forward(clone, net.cfg, ids);
   return { grads, loss, deltas, lossAfter: lossOf(after, targets) };
+}
+
+/** What one real Adam step would change, without changing the model. */
+export function previewUpdate(net: GPTNet, text: string) {
+  const { ids, targets } = net.pairs(text);
+  return previewUpdatePairs(net, ids, targets);
 }
 
 export { bpeEncode };
