@@ -1,4 +1,4 @@
-/** Tiny linear-algebra helpers for the educational classifier. */
+/** Small linear-algebra helpers shared by the Transformer implementation. */
 
 export type Vec = number[];
 export type Mat = number[][];

@@ -13,8 +13,8 @@ import {
   type GPTConfig,
 } from "./transformer";
 import { cloneParams, softmaxRows } from "./linalg";
-import { TinyNet, exampleSpace, type Gradients } from "./engine";
-import { fmt, zeros2, type Mat, type Vec } from "./math";
+import { inferenceFlow } from "./flow";
+import { fmt, type Mat, type Vec } from "./math";
 
 export interface TestResult {
   name: string;
@@ -404,79 +404,7 @@ export function runTests(): TestResult[] {
     );
   }
 
-  /* 19 · TinyNet evaluation is read-only, including OOV input */
-  {
-    const tiny = new TinyNet(["a", "b"], 7);
-    tiny.learn("кот");
-    const before = tiny.snapshot();
-    const result = tiny.evaluate([{ id: "oov", text: "совсем незнакомое", label: "a" }]);
-    const encoded = tiny.encode("совсем незнакомое");
-    check(
-      "Eval не меняет веса, словарь и RNG; OOV использует UNK",
-      before === tiny.snapshot() && result.n === 1 && encoded.every((t) => t.oov),
-      `словарь ${tiny.invVocab.length}, n=${result.n}`,
-    );
-  }
-
-  /* 20 · invalid labels and zero-gradient clipping */
-  {
-    const tiny = new TinyNet(["a", "b"], 7);
-    let invalidRejected = false;
-    try {
-      tiny.forwardTrace("кот", "not-a-class");
-    } catch {
-      invalidRejected = true;
-    }
-    const zero: Gradients = {
-      dW1: zeros2(tiny.W1.length, tiny.W1[0].length),
-      db1: Array(tiny.b1.length).fill(0),
-      dW2: zeros2(tiny.W2.length, tiny.W2[0].length),
-      db2: Array(tiny.b2.length).fill(0),
-      dE: new Map(),
-    };
-    // Force the old weight-clipping branch to be relevant: a zero gradient
-    // must not rescale even these deliberately large weights.
-    tiny.W1 = tiny.W1.map((row) => row.map(() => 2));
-    const before = JSON.stringify([tiny.E, tiny.W1, tiny.b1, tiny.W2, tiny.b2]);
-    const steps = tiny.steps;
-    tiny.apply(zero);
-    check(
-      "Неверная метка отклоняется; zero gradient — настоящий no-op",
-      invalidRejected && before === JSON.stringify([tiny.E, tiny.W1, tiny.b1, tiny.W2, tiny.b2]) && tiny.steps === steps,
-      `invalidRejected=${invalidRejected}, steps=${tiny.steps}`,
-    );
-  }
-
-  /* 21 · unknown current phrase remains in example space */
-  {
-    const tiny = new TinyNet(["a", "b"], 7);
-    const current = tiny.forwardTrace("неизвестная фраза", "a");
-    const points = exampleSpace(tiny, [], current);
-    check(
-      "3D-пространство не теряет фразу с OOV-токенами",
-      points.length === 1 && points[0].extra,
-      `точек ${points.length}, extra=${points[0]?.extra}`,
-    );
-  }
-
-  /* 22 · TinyNet checkpoint resumes exactly */
-  {
-    const a = new TinyNet(["a", "b"], 7);
-    a.trainOne("кот", "a");
-    const raw = a.snapshot();
-    const b = new TinyNet(["x"], 99);
-    b.restore(raw);
-    const restoredExactly = b.snapshot() === raw;
-    a.trainOne("собака", "b");
-    b.trainOne("собака", "b");
-    check(
-      "Чекпоинт TinyNet восстанавливает веса, vocab и RNG",
-      restoredExactly && a.snapshot() === b.snapshot(),
-      `restored=${restoredExactly}, steps ${a.steps}/${b.steps}`,
-    );
-  }
-
-  /* 23 · GPT checkpoint resumes Adam and sampling RNG exactly */
+  /* 19 · GPT checkpoint resumes Adam and sampling RNG exactly */
   {
     const a = smallNet(7);
     a.trainOn("кот сидит");
@@ -498,7 +426,7 @@ export function runTests(): TestResult[] {
     );
   }
 
-  /* 24 · split has no duplicate leakage and empty metrics are honest */
+  /* 20 · split has no duplicate leakage and empty metrics are honest */
   {
     const split = splitCorpus(["a", "a", "A", "b", "c", "d"], 3);
     const all = [...split.train, ...split.val, ...split.test];
@@ -513,7 +441,7 @@ export function runTests(): TestResult[] {
     );
   }
 
-  /* 25 · diagnostics cover biases, norms and final normalization */
+  /* 21 · diagnostics cover biases, norms and final normalization */
   {
     const diagnostic = smallNet();
     const pairs = diagnostic.pairs("кот сидит");
@@ -534,7 +462,7 @@ export function runTests(): TestResult[] {
     );
   }
 
-  /* 26 · lr-only changes and non-finite formatting */
+  /* 22 · lr-only changes and non-finite formatting */
   {
     const lrOnly = isStructuralGPTConfigChange(DEFAULT_GPT, { ...DEFAULT_GPT, lr: 0.02 });
     const shape = isStructuralGPTConfigChange(DEFAULT_GPT, { ...DEFAULT_GPT, dModel: 24 });
@@ -545,7 +473,7 @@ export function runTests(): TestResult[] {
     );
   }
 
-  /* 27 · reported loss is the mean over positions, not the last position */
+  /* 23 · reported loss is the mean over positions, not the last position */
   {
     const meanTrace = net.trace(text);
     const perPosition = meanTrace.targets.map((target, i) =>
@@ -556,6 +484,20 @@ export function runTests(): TestResult[] {
       "Loss в trace — среднее по позициям, а не последняя позиция",
       perPosition.length > 0 && Math.abs(mean - meanTrace.loss) < 1e-9,
       `среднее ${mean.toFixed(6)}, trace ${meanTrace.loss.toFixed(6)}`,
+    );
+  }
+
+  /* 24 · the visual inference flow uses real embedding rows and no artificial EOS */
+  {
+    const visual = inferenceFlow(net, "кот сидит");
+    const rowsMatch = visual.ids.every((id, index) =>
+      JSON.stringify(visual.embeddings[index]) === JSON.stringify(net.params.E[id]),
+    );
+    const noArtificialEos = !visual.ids.includes(net.bpe.vocab.get(EOS)!);
+    check(
+      "Схема использует E[id] для каждого токена инференса",
+      rowsMatch && noArtificialEos && visual.tokens.length === visual.ids.length,
+      `токенов ${visual.ids.length}, матрица E ${net.params.E.length}×${net.cfg.dModel}`,
     );
   }
 
