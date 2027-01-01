@@ -1,0 +1,353 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import * as THREE from "three";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { Billboard, ContactShadows, Edges, Grid, OrbitControls } from "@react-three/drei";
+import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
+import { FLOW_STAGES, type FlowStage, type FlowStageId } from "../data/stages";
+import { tokenLabel, type InferenceFlow } from "../sim/flow";
+import type { GPTNet } from "../sim/transformer";
+import { fmt } from "../sim/math";
+import { FlowPath } from "./Flows";
+import { makeBadgeTexture, makeNoteTexture, makeTitleTexture } from "../three/textures";
+
+type Vec3 = [number, number, number];
+
+function captionFor(stage: FlowStage, net: GPTNet, flow: InferenceFlow): string[] {
+  if (stage.id === "phrase") {
+    return [`«${flow.text.trim() || "Введите фразу"}»`, `${flow.text.length} символов`];
+  }
+  if (stage.id === "tokens") {
+    return flow.tokens.slice(0, 3).map((token, index) => `${tokenLabel(token)} · #${flow.ids[index]}`);
+  }
+  if (stage.id === "vectors") {
+    const first = flow.embeddings[0]?.slice(0, 3).map((value) => fmt(value, 2)).join(" ") ?? "—";
+    return [`${flow.embeddings.length} × ${net.cfg.dModel} векторов`, first];
+  }
+  if (stage.id === "transformer") {
+    return [`attention · ${net.cfg.nHeads} голов`, `FFN · ${net.cfg.dFF} нейронов`];
+  }
+  const best = flow.candidates[0];
+  return best ? [`${tokenLabel(best.token)} · ${(best.prob * 100).toFixed(1)}%`, `ID ${best.id}`] : ["Введите фразу"];
+}
+
+function FlowGlyph({ stage, flow }: { stage: FlowStage; flow: InferenceFlow }) {
+  if (stage.id === "phrase") {
+    return (
+      <group position={[0, 1.5, 0.86]}>
+        {[0.42, 0, -0.42].map((y, index) => (
+          <mesh key={y} position={[0, y, 0]}>
+            <boxGeometry args={[1.25 - index * 0.18, 0.16, 0.09]} />
+            <meshBasicMaterial color={stage.color} transparent opacity={0.75 - index * 0.13} />
+          </mesh>
+        ))}
+      </group>
+    );
+  }
+  if (stage.id === "tokens") {
+    const tokens = flow.tokens.slice(0, 5);
+    return (
+      <group position={[0, 1.5, 0.86]}>
+        {tokens.map((token, index) => (
+          <group key={`${token}-${index}`} position={[(index - (tokens.length - 1) / 2) * 0.43, 0, 0]}>
+            <mesh>
+              <boxGeometry args={[0.32, 0.48, 0.12]} />
+              <meshStandardMaterial color="#a78bfa" transparent opacity={0.72} roughness={0.25} />
+            </mesh>
+            <Edges color="#ddd6fe" lineWidth={1} />
+          </group>
+        ))}
+      </group>
+    );
+  }
+  if (stage.id === "vectors") {
+    const rows = flow.embeddings.slice(0, 4);
+    const max = Math.max(0.0001, ...rows.flatMap((row) => row.slice(0, 4).map(Math.abs)));
+    return (
+      <group position={[0, 1.5, 0.86]}>
+        {rows.flatMap((row, rowIndex) => row.slice(0, 4).map((value, column) => (
+          <mesh
+            key={`${rowIndex}-${column}`}
+            position={[(column - 1.5) * 0.34, (1.5 - rowIndex) * 0.34, 0]}
+          >
+            <boxGeometry args={[0.25, 0.25, 0.08]} />
+            <meshBasicMaterial
+              color={value < 0 ? "#fb7185" : "#818cf8"}
+              transparent
+              opacity={0.2 + Math.abs(value) / max * 0.7}
+            />
+          </mesh>
+        )))}
+      </group>
+    );
+  }
+  if (stage.id === "transformer") {
+    return (
+      <group position={[0, 1.5, 0.86]}>
+        {[-0.65, 0, 0.65].map((x) =>
+          [ -0.48, 0, 0.48 ].map((y) => (
+            <mesh key={`${x}-${y}`} position={[x, y, 0]}>
+              <sphereGeometry args={[0.12, 16, 16]} />
+              <meshBasicMaterial color={stage.color} />
+            </mesh>
+          )),
+        )}
+        {[-0.65, 0, 0.65].map((x) => (
+          <mesh key={x} position={[x, 0, -0.08]} rotation={[0, 0, Math.PI / 2]}>
+            <cylinderGeometry args={[0.025, 0.025, 1.25, 8]} />
+            <meshBasicMaterial color={stage.color} transparent opacity={0.45} />
+          </mesh>
+        ))}
+      </group>
+    );
+  }
+  return (
+    <group position={[0, 1.5, 0.86]}>
+      <mesh>
+        <sphereGeometry args={[0.43, 32, 32]} />
+        <meshStandardMaterial color="#fcd34d" emissive="#b45309" emissiveIntensity={0.45} roughness={0.25} />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[0.58, 0.68, 40]} />
+        <meshBasicMaterial color="#fcd34d" transparent opacity={0.65} side={THREE.DoubleSide} />
+      </mesh>
+    </group>
+  );
+}
+
+function FlowBlock({
+  stage,
+  index,
+  position,
+  selected,
+  flow,
+  net,
+  onSelect,
+}: {
+  stage: FlowStage;
+  index: number;
+  position: Vec3;
+  selected: boolean;
+  flow: InferenceFlow;
+  net: GPTNet;
+  onSelect: (id: FlowStageId) => void;
+}) {
+  const group = useRef<THREE.Group>(null);
+  const shell = useRef<THREE.Mesh>(null);
+  const [hovered, setHovered] = useState(false);
+  const caption = captionFor(stage, net, flow);
+  const captionKey = caption.join("|");
+  const title = useMemo(() => makeTitleTexture(stage.title, stage.subtitle, stage.color), [stage]);
+  const badge = useMemo(() => makeBadgeTexture(index + 1, stage.color), [index, stage.color]);
+  const note = useMemo(() => makeNoteTexture(caption, stage.color, 640), [captionKey, stage.color]);
+  const noteAspect = note.image.width / note.image.height;
+
+  useFrame(({ clock }) => {
+    if (!group.current) return;
+    const target = selected ? 1.08 : hovered ? 1.04 : 1;
+    const scale = THREE.MathUtils.lerp(group.current.scale.x, target, 0.09);
+    group.current.scale.setScalar(scale);
+    group.current.position.y = Math.sin(clock.elapsedTime * 0.8 + index * 1.4) * 0.045;
+    if (shell.current) {
+      const material = shell.current.material as THREE.MeshStandardMaterial;
+      material.opacity = THREE.MathUtils.lerp(material.opacity, selected ? 0.34 : hovered ? 0.27 : 0.17, 0.08);
+    }
+  });
+
+  return (
+    <group position={position}>
+      <mesh position={[0, 0.05, 0]} receiveShadow>
+        <cylinderGeometry args={[1.42, 1.55, 0.12, 40]} />
+        <meshStandardMaterial color="#0f1729" roughness={0.7} metalness={0.2} />
+      </mesh>
+      <mesh position={[0, 0.12, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[1.22, 1.36, 48]} />
+        <meshBasicMaterial color={stage.color} transparent opacity={selected ? 0.95 : 0.42} side={THREE.DoubleSide} />
+      </mesh>
+      <group
+        ref={group}
+        onPointerOver={(event) => { event.stopPropagation(); setHovered(true); }}
+        onPointerOut={() => setHovered(false)}
+        onClick={(event) => { event.stopPropagation(); onSelect(stage.id); }}
+      >
+        <mesh ref={shell} position={[0, 1.4, 0]} castShadow>
+          <boxGeometry args={[2.5, 2.6, 1.5]} />
+          <meshStandardMaterial
+            color={stage.color}
+            transparent
+            opacity={0.17}
+            roughness={0.12}
+            metalness={0.55}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+          />
+          <Edges color={selected ? stage.color : `#8291b5`} lineWidth={selected ? 2.5 : 1.4} transparent opacity={0.85} />
+        </mesh>
+        <mesh position={[0, 1.4, -0.25]} raycast={() => null}>
+          <boxGeometry args={[2.15, 2.25, 0.1]} />
+          <meshBasicMaterial color={stage.color} transparent opacity={0.1} />
+        </mesh>
+        <FlowGlyph stage={stage} flow={flow} />
+        <pointLight position={[0, 1.5, 0.8]} color={stage.color} distance={5} intensity={selected ? 2.4 : 0.8} />
+        <Billboard position={[0, 0.32, 1.0]}>
+          <mesh raycast={() => null} renderOrder={3}>
+            <planeGeometry args={[2.3, 2.3 / noteAspect]} />
+            <meshBasicMaterial map={note} transparent depthWrite={false} />
+          </mesh>
+        </Billboard>
+      </group>
+      <Billboard position={[0, 3.55, 0.25]}>
+        <mesh raycast={() => null} renderOrder={4}>
+          <planeGeometry args={[3.3, 0.825]} />
+          <meshBasicMaterial map={title} transparent depthWrite={false} />
+        </mesh>
+      </Billboard>
+      <Billboard position={[0, 4.18, 0.25]}>
+        <mesh raycast={() => null} renderOrder={4}>
+          <planeGeometry args={[0.5, 0.5]} />
+          <meshBasicMaterial map={badge} transparent depthWrite={false} />
+        </mesh>
+      </Billboard>
+    </group>
+  );
+}
+
+function CameraRig({ compact }: { compact: boolean }) {
+  const controls = useRef<OrbitControlsImpl | null>(null);
+  const { camera, size } = useThree();
+  useEffect(() => {
+    const aspect = size.width / Math.max(1, size.height);
+    const baseDistance = Math.hypot(4.6, 10);
+    const distance = compact
+      ? 26
+      : Math.max(baseDistance, 12.8 / (Math.tan((42 * Math.PI) / 360) * aspect));
+    const scale = distance / baseDistance;
+    const position: Vec3 = compact ? [0, 3, distance] : [0, 1.4 + 4.6 * scale, 10 * scale];
+    const target: Vec3 = compact ? [0, 2, 0] : [0, 1.4, 0];
+    camera.position.set(...position);
+    camera.lookAt(...target);
+    if (controls.current) {
+      controls.current.target.set(...target);
+      controls.current.update();
+    }
+  }, [compact, camera, size.width, size.height]);
+
+  return (
+    <OrbitControls
+      ref={controls}
+      makeDefault
+      enableDamping
+      dampingFactor={0.08}
+      enablePan={false}
+      minDistance={8}
+      maxDistance={42}
+      maxPolarAngle={Math.PI / 2.08}
+      minPolarAngle={0.18}
+      target={compact ? [0, 2, 0] : [0, 1.4, 0]}
+    />
+  );
+}
+
+function SceneContent({ flow, net, selected, onSelect }: {
+  flow: InferenceFlow;
+  net: GPTNet;
+  selected: FlowStageId;
+  onSelect: (id: FlowStageId) => void;
+}) {
+  const { size } = useThree();
+  const compact = size.width < 640;
+  const positions = useMemo<Vec3[]>(() => compact ? [
+    [-2.5, 6, 0], [2.5, 6, 0], [-2.5, 0, 0], [2.5, 0, 0], [0, -6, 0],
+  ] : [
+    [-8.2, 0, 0.8], [-4.1, 0, 0], [0, 0, -0.8], [4.1, 0, 0], [8.2, 0, 0.8],
+  ], [compact]);
+  const connectors = useMemo<Vec3[][]>(() => positions.slice(0, -1).map((from, index) => {
+    const to = positions[index + 1];
+    if (compact) {
+      return [
+        [from[0], from[1] + 1.4, from[2] + 0.8],
+        [(from[0] + to[0]) / 2 + 0.45, (from[1] + to[1]) / 2 + 1.8, (from[2] + to[2]) / 2 + 0.8],
+        [to[0], to[1] + 1.4, to[2] + 0.8],
+      ];
+    }
+    return [
+      [from[0] + 1.25, from[1] + 1.5, from[2] + 0.2],
+      [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2 + 2.0, (from[2] + to[2]) / 2 + 0.45],
+      [to[0] - 1.25, to[1] + 1.5, to[2] + 0.2],
+    ];
+  }), [positions, compact]);
+
+  return (
+    <>
+      <color attach="background" args={["#070d19"]} />
+      <fogExp2 attach="fog" args={["#070d19", 0.018]} />
+      <ambientLight intensity={0.55} />
+      <hemisphereLight args={["#7aa2ff", "#0b1020", 0.55]} />
+      <directionalLight position={[10, 16, 12]} intensity={1.15} color="#dbeafe" castShadow />
+      <directionalLight position={[-12, 8, -8]} intensity={0.35} color="#818cf8" />
+      <pointLight position={[0, 7, 12]} intensity={0.9} color="#38bdf8" distance={40} />
+      {!compact && (
+        <>
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 0]} receiveShadow>
+            <planeGeometry args={[80, 80]} />
+            <meshStandardMaterial color="#080d1a" roughness={0.85} metalness={0.15} />
+          </mesh>
+          <Grid
+            position={[0, 0.01, 0]}
+            args={[60, 60]}
+            cellSize={1}
+            cellThickness={0.6}
+            cellColor="#101b31"
+            sectionSize={5}
+            sectionThickness={1.1}
+            sectionColor="#172554"
+            fadeDistance={45}
+            fadeStrength={1.8}
+            infiniteGrid
+          />
+          <ContactShadows position={[0, 0.03, 0]} opacity={0.55} scale={42} blur={2.6} far={7} resolution={512} color="#000814" />
+        </>
+      )}
+      {connectors.map((points, index) => (
+        <FlowPath
+          key={index}
+          points={points}
+          color={FLOW_STAGES[index + 1].color}
+          count={8}
+          speed={0.22}
+          active={selected === FLOW_STAGES[index + 1].id}
+        />
+      ))}
+      {FLOW_STAGES.map((stage, index) => (
+        <FlowBlock
+          key={stage.id}
+          stage={stage}
+          index={index}
+          position={positions[index]}
+          selected={selected === stage.id}
+          flow={flow}
+          net={net}
+          onSelect={onSelect}
+        />
+      ))}
+      <CameraRig compact={compact} />
+    </>
+  );
+}
+
+export function TransformerScene({ flow, net, selected, onSelect }: {
+  flow: InferenceFlow;
+  net: GPTNet;
+  selected: FlowStageId;
+  onSelect: (id: FlowStageId) => void;
+}) {
+  return (
+    <div className="relative h-[360px] w-full overflow-hidden rounded-xl border border-white/10 bg-[#070d19] md:h-[410px]" data-transformer-scene>
+      <Canvas shadows dpr={[1, 1.5]} camera={{ position: [0, 9.5, 19], fov: 42 }} gl={{ antialias: true }}>
+        <SceneContent flow={flow} net={net} selected={selected} onSelect={onSelect} />
+      </Canvas>
+      <div className="pointer-events-none absolute left-3 top-3 hidden rounded-lg border border-white/10 bg-[#070d19]/75 px-2.5 py-1.5 text-[10px] text-slate-400 backdrop-blur-sm md:block">
+        3D · перетащите для вращения · колесо — масштаб
+      </div>
+    </div>
+  );
+}
