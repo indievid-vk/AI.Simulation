@@ -206,6 +206,7 @@ export function TransformerLab({
   onReset,
   onCorpus,
   onRetrain,
+  inline = false,
 }: {
   net: GPTNet;
   text: string;
@@ -221,6 +222,8 @@ export function TransformerLab({
   onReset: () => void;
   onCorpus: (texts: string[]) => void;
   onRetrain: (vocabSize: number) => void;
+  /** Render as a separate page instead of an informational overlay. */
+  inline?: boolean;
 }) {
   const [tab, setTab] = useState<"steps" | "tests">("steps");
   const [epochs, setEpochs] = useState(10);
@@ -251,14 +254,14 @@ export function TransformerLab({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-2 md:p-5"
+      className={inline ? "min-h-screen bg-[#070d19]" : "fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-2 md:p-5"}
       onPointerDown={(e) => e.stopPropagation()}
-      onClick={(e) => e.target === e.currentTarget && onClose()}
+      onClick={(e) => !inline && e.target === e.currentTarget && onClose()}
     >
       <div
-        role="dialog"
+        role={inline ? undefined : "dialog"}
         aria-label="Лаборатория Transformer"
-        className="flex max-h-full w-full max-w-[1280px] flex-col overflow-hidden rounded-2xl border border-cyan-400/30 bg-[#0a1020] shadow-2xl"
+        className={inline ? "flex min-h-screen w-full flex-col bg-[#0a1020]" : "flex max-h-full w-full max-w-[1280px] flex-col overflow-hidden rounded-2xl border border-cyan-400/30 bg-[#0a1020] shadow-2xl"}
       >
         <div className="flex flex-wrap items-center gap-2 border-b border-white/10 px-4 py-3">
           <div className="mr-auto min-w-0">
@@ -278,8 +281,12 @@ export function TransformerLab({
               {t === "steps" ? "Пошаговый разбор" : "Тесты"}
             </button>
           ))}
-          <button className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-[12px] text-slate-300" onClick={onClose} aria-label="Закрыть">
-            ✕
+          <button
+            className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-[12px] text-slate-300"
+            onClick={onClose}
+            aria-label={inline ? "Вернуться к схеме" : "Закрыть"}
+          >
+            {inline ? "← К схеме" : "✕"}
           </button>
         </div>
 
@@ -842,6 +849,7 @@ function Training(props: {
     <label className="flex items-center justify-between gap-2 text-[12px] text-slate-300">
       {label}
       <select
+        aria-label={label}
         value={value}
         onChange={(e) => apply(Number(e.target.value))}
         className="rounded border border-white/10 bg-white/5 px-1.5 py-1 text-[12px] text-white"
@@ -915,7 +923,7 @@ function Training(props: {
           <label className="flex items-center justify-between gap-2 text-[12px] text-slate-300">
             Размер словаря BPE
             <span className="flex items-center gap-2">
-              <input type="number" min={32} max={256} step={16} value={vocab} onChange={(e) => setVocab(Number(e.target.value))} className="w-20 rounded border border-white/10 bg-white/5 px-2 py-1 text-[12px] text-white" />
+              <input type="number" min={32} max={256} step={16} aria-label="Размер словаря BPE" value={vocab} onChange={(e) => setVocab(Number(e.target.value))} className="w-20 rounded border border-white/10 bg-white/5 px-2 py-1 text-[12px] text-white" />
               <button onClick={() => onRetrain(vocab)} className="rounded border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-slate-300">
                 Переучить BPE
               </button>
