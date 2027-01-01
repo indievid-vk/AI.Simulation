@@ -36,6 +36,7 @@ import {
 import { DEFAULT_CORPUS } from "./sim/corpus";
 import { argmax, fmt } from "./sim/math";
 import { GlossaryProvider, Rich } from "./ui/Terms";
+import { ModelPicker } from "./ui/ModelPicker";
 
 type ViewKey = { pos: Vec3; target: Vec3; k: string };
 type Mode = "run" | "train";
@@ -750,7 +751,7 @@ export default function App() {
           <div className="pointer-events-auto w-[min(calc(100vw-1.5rem),340px)] shrink-0 rounded-2xl border border-white/10 bg-[#0a1020]/85 px-3.5 py-2.5 shadow-2xl backdrop-blur-xl">
             <h1 className="text-[14px] font-extrabold uppercase leading-tight tracking-wide">
               <span className="bg-gradient-to-r from-sky-300 via-indigo-200 to-violet-300 bg-clip-text text-transparent">
-                {appMode === "gpt" ? "Языковая модель · Transformer" : "Симулятор обучения нейросети"}
+                {appMode === "gpt" ? "Transformer · языковая модель" : "MLP-классификатор · симулятор"}
               </span>
             </h1>
             <p className="mt-0.5 text-[11px] leading-snug text-slate-400">
@@ -851,6 +852,15 @@ export default function App() {
 
       {/* bottom bar */}
       <div className="flex shrink-0 flex-col gap-2">
+        <ModelPicker
+          value={appMode}
+          onChange={(model) => {
+            setAppMode(model);
+            setSelected(null);
+            setLabOpen(false);
+            setShowHelp(true);
+          }}
+        />
         {appMode === "gpt" && gptTrace ? (
           <GptPipeline
             text={gptText}
@@ -864,24 +874,6 @@ export default function App() {
         )}
         <div className="flex items-end justify-between gap-3">
           <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-[#0a1020]/80 p-2 shadow-2xl backdrop-blur-xl">
-            <div className="flex rounded-xl border border-white/10 bg-white/5 p-0.5">
-              {(["mlp", "gpt"] as const).map((m) => (
-                <button
-                  key={m}
-                  onClick={() => {
-                    setAppMode(m);
-                    setSelected(null);
-                    setLabOpen(false);
-                    setShowHelp(true);
-                  }}
-                  className={`rounded-lg px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide transition ${
-                    appMode === m ? "bg-cyan-500 text-white" : "text-slate-400 hover:text-white"
-                  }`}
-                >
-                  {m === "mlp" ? "Классификатор" : "Transformer"}
-                </button>
-              ))}
-            </div>
             {appMode === "gpt" ? (
               <>
                 <button
