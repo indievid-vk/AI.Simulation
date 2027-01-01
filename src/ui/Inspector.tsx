@@ -30,7 +30,7 @@ export function Inspector({
 }) {
   const stage = STAGES.find((s) => s.id === id)!;
   return (
-    <div className="pointer-events-auto flex min-h-0 max-h-[42rem] w-[min(calc(100vw-1.5rem),390px)] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0a1020]/88 shadow-2xl backdrop-blur-xl">
+    <div className="pointer-events-auto flex min-h-0 max-h-[42rem] w-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0a1020]/88 shadow-2xl backdrop-blur-xl lg:max-h-full">
       <div
         className="relative px-4 py-3"
         style={{

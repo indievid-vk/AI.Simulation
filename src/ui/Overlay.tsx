@@ -26,7 +26,7 @@ function Stat({
   progress?: number;
 }) {
   return (
-    <div className="min-w-[86px] flex-1">
+    <div className="min-w-0 flex-1">
       <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
         {label}
       </div>
@@ -60,7 +60,7 @@ export function Telemetry({ epoch, loss, acc, lr, history, running }: TelemetryP
     : "";
 
   return (
-    <div className="pointer-events-auto rounded-2xl border border-white/10 bg-[#0a1020]/80 p-3.5 shadow-2xl backdrop-blur-xl">
+    <div className="pointer-events-auto w-full rounded-2xl border border-white/10 bg-[#0a1020]/80 p-3.5 shadow-2xl backdrop-blur-xl">
       <div className="mb-2.5 flex items-center gap-2">
         <span
           className={`inline-block h-2 w-2 rounded-full ${running ? "animate-pulse bg-emerald-400" : "bg-slate-500"}`}
@@ -69,7 +69,7 @@ export function Telemetry({ epoch, loss, acc, lr, history, running }: TelemetryP
           Режим обучения
         </span>
       </div>
-      <div className="flex gap-3 divide-x divide-white/5">
+      <div className="grid grid-cols-2 gap-3">
         <Stat
           label="Эпоха"
           value={`${Math.min(epoch, MAX_EPOCHS)}/${MAX_EPOCHS}`}

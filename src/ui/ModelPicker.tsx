@@ -4,28 +4,25 @@ interface ModelOption {
   id: ModelType;
   title: string;
   description: string;
-  tag: string;
   selectedClass: string;
 }
 
 const MODELS: ModelOption[] = [
   {
     id: "mlp",
-    title: "MLP-классификатор",
-    description: "Отвечает на вопрос «к какому классу относится фраза?». Например: «кот» → животное.",
-    tag: "Для классификации",
+    title: "MLP · классификатор",
+    description: "Отдельный небольшой пример: фраза → класс. Например, «кот» → животное.",
     selectedClass: "border-indigo-400/70 bg-indigo-500/15 shadow-indigo-950/30",
   },
   {
     id: "gpt",
-    title: "Transformer",
-    description: "Продолжает текст: предсказывает следующий токен после вашего начала фразы.",
-    tag: "Для генерации текста",
+    title: "Transformer · языковая модель",
+    description: "Отдельный пример: продолжает текст, предсказывая следующий токен.",
     selectedClass: "border-cyan-400/70 bg-cyan-500/15 shadow-cyan-950/30",
   },
 ];
 
-/** A labelled, keyboard-accessible choice between the two simulator models. */
+/** A labelled, keyboard-accessible choice between the two simulator examples. */
 export function ModelPicker({
   value,
   onChange,
@@ -38,10 +35,10 @@ export function ModelPicker({
   return (
     <section
       aria-labelledby="model-picker-title"
-      className="pointer-events-auto max-h-[38vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-white/10 bg-[#0a1020]/90 p-3 shadow-2xl backdrop-blur-xl"
+      className="pointer-events-auto max-h-[38vh] w-full overflow-y-auto rounded-2xl border border-white/10 bg-[#0a1020]/90 p-2.5 shadow-2xl backdrop-blur-xl"
     >
-      <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
           <h2
             id="model-picker-title"
             className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-200"
@@ -49,15 +46,18 @@ export function ModelPicker({
             Выберите тип модели
           </h2>
           <p className="mt-0.5 text-[10px] leading-snug text-slate-500">
-            MLP выбирает класс фразы, а Transformer продолжает текст.
+            Два отдельных учебных примера для разных задач. В Transformer тоже есть MLP-блоки.
           </p>
         </div>
-        <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-slate-300">
-          Сейчас: {current.title}
+        <span
+          aria-live="polite"
+          className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-slate-300"
+        >
+          Сейчас: {current.id === "mlp" ? "MLP" : "Transformer"}
         </span>
       </div>
 
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
         {MODELS.map((model) => {
           const selected = model.id === value;
           return (
@@ -85,9 +85,6 @@ export function ModelPicker({
               </span>
               <span className="mt-1 block text-[10px] leading-snug text-slate-400">
                 {model.description}
-              </span>
-              <span className="mt-1.5 block text-[9px] font-semibold uppercase tracking-wide text-slate-500">
-                {model.tag}
               </span>
             </button>
           );
