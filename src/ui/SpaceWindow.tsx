@@ -44,11 +44,13 @@ export function SpaceWindow({
   classes,
   onClose,
   onTrain,
+  embedded = false,
 }: {
   points: SpacePoint[];
   classes: string[];
   onClose: () => void;
   onTrain: () => void;
+  embedded?: boolean;
 }) {
   const [view, setView] = useState<"space" | "dims">("space");
   const [yaw, setYaw] = useState(0.6);
@@ -98,11 +100,21 @@ export function SpaceWindow({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/55 p-2 md:p-6"
+      className={embedded
+        ? "pointer-events-auto flex min-h-0 w-full flex-col"
+        : "fixed inset-0 z-40 flex items-center justify-center bg-black/55 p-2 md:p-6"}
       onPointerDown={(e) => e.stopPropagation()}
-      onClick={(e) => e.target === e.currentTarget && onClose()}
+      onClick={(e) => {
+        if (!embedded && e.target === e.currentTarget) onClose();
+      }}
     >
-      <div role="dialog" aria-label="Пространство векторов" className="flex max-h-full w-full max-w-[1040px] flex-col overflow-hidden rounded-2xl border border-violet-400/30 bg-[#0a1020]/97 shadow-2xl">
+      <div
+        role={embedded ? "region" : "dialog"}
+        aria-label="Пространство векторов"
+        className={embedded
+          ? "flex min-h-0 max-h-[42rem] w-full flex-col overflow-hidden rounded-2xl border border-violet-400/30 bg-[#0a1020]/97 shadow-2xl lg:max-h-full"
+          : "flex max-h-full w-full max-w-[1040px] flex-col overflow-hidden rounded-2xl border border-violet-400/30 bg-[#0a1020]/97 shadow-2xl"}
+      >
         <div className="flex flex-wrap items-center gap-2 border-b border-white/10 px-3 py-2.5">
           <div className="mr-auto">
             <div className="text-[13px] font-bold uppercase tracking-wide text-white">Шаг 3 · Пространство векторов</div>
@@ -114,7 +126,9 @@ export function SpaceWindow({
           <button className={btn(false)} onClick={onClose} aria-label="Закрыть">✕</button>
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto md:flex-row">
+        <div className={embedded
+          ? "flex min-h-0 flex-1 flex-col overflow-y-auto"
+          : "flex min-h-0 flex-1 flex-col overflow-y-auto md:flex-row"}>
           <div className="min-w-0 flex-1 p-2">
             {view === "space" ? (
               <svg
@@ -219,7 +233,9 @@ export function SpaceWindow({
             </p>
           </div>
 
-          <aside className="shrink-0 border-t border-white/10 p-3 md:w-[300px] md:overflow-y-auto md:border-l md:border-t-0">
+          <aside className={embedded
+            ? "shrink-0 border-t border-white/10 p-3"
+            : "shrink-0 border-t border-white/10 p-3 md:w-[300px] md:overflow-y-auto md:border-l md:border-t-0"}>
             {sel && (
               <div className="rounded-xl border border-white/10 bg-white/5 p-2.5">
                 <div className="break-words text-[12px] text-white">«{sel.text}»</div>

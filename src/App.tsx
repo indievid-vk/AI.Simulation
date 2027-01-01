@@ -844,7 +844,16 @@ export default function App() {
             )}
           </div>
           <div className="flex min-h-0 min-w-0 flex-col lg:flex-1">
-            {appMode === "mlp" && selected !== null && (
+            {appMode === "mlp" && selected === 3 && detailWindow === null && (
+              <SpaceWindow
+                embedded
+                points={spacePoints}
+                classes={classes}
+                onClose={closeCard}
+                onTrain={() => trainEpochs(10)}
+              />
+            )}
+            {appMode === "mlp" && selected !== null && (selected !== 3 || detailWindow !== null) && (
               <Inspector
                 id={selected}
                 trace={trace}
