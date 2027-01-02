@@ -48,6 +48,19 @@ export interface TrainingTarget {
   afterLoss: number;
 }
 
+/** Exact provenance of one target in the source training example. */
+export interface TrainingTargetProvenance {
+  pairIndex: number;
+  /** Zero-based position in the full content sequence. */
+  targetPosition: number;
+  id: number;
+  token: string;
+  /** The exact prefix used to predict this target, before the target is inspected. */
+  inputIds: number[];
+  inputTokens: string[];
+  previousToken: string;
+}
+
 export interface TrainingCycleSnapshot {
   /** Target-free flows used by the 3D scene and the inference visualization. */
   beforeFlow: InferenceFlow;
@@ -56,6 +69,8 @@ export interface TrainingCycleSnapshot {
   after: PredictionSnapshot;
   /** The answer is deliberately separate from both prediction snapshots. */
   target: TrainingTarget;
+  /** One provenance record per content target, including its exact input prefix. */
+  targetProvenance: TrainingTargetProvenance[];
   preview: ReturnType<typeof previewUpdatePairs>;
   grads: ReturnType<typeof previewUpdatePairs>["grads"];
   deltas: ReturnType<typeof previewUpdatePairs>["deltas"];
@@ -158,7 +173,21 @@ export function captureTrainingCycle(net: GPTNet, text: string): TrainingCycleSn
     throw new RangeError("Для цикла обучения нужна непустая фраза");
   }
   const targetId = targets[targets.length - 1];
-  const targetToken = bpeTokens(net.bpe, [targetId])[0];
+  const sequence = contentSequence(net, text);
+  const sequenceTokens = bpeTokens(net.bpe, sequence);
+  const targetProvenance = targets.map((id, pairIndex): TrainingTargetProvenance => {
+    const targetPosition = pairIndex + 1;
+    return {
+      pairIndex,
+      targetPosition,
+      id,
+      token: sequenceTokens[targetPosition] ?? bpeTokens(net.bpe, [id])[0],
+      inputIds: sequence.slice(0, targetPosition),
+      inputTokens: sequenceTokens.slice(0, targetPosition),
+      previousToken: sequenceTokens[targetPosition - 1] ?? "",
+    };
+  });
+  const targetToken = targetProvenance[targetProvenance.length - 1].token;
 
   const preview = previewUpdatePairs(net, ids, targets);
   const clone = cloneParams(net.params);
@@ -175,6 +204,7 @@ export function captureTrainingCycle(net: GPTNet, text: string): TrainingCycleSn
     afterFlow,
     before,
     after: predictionSnapshot(afterFlow),
+    targetProvenance,
     target: {
       id: targetId,
       token: targetToken,
