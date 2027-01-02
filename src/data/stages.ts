@@ -4,6 +4,7 @@ export type FlowStageId =
   | "vectors"
   | "transformer"
   | "next"
+  | "example"
   | "target"
   | "loss"
   | "backprop"
@@ -77,10 +78,21 @@ export const FLOW_STAGES: FlowStage[] = [
 export const FLOW_STAGE_BY_ID = new Map(FLOW_STAGES.map((stage) => [stage.id, stage]));
 
 /**
- * Training-only nodes are rendered beside the five forward blocks. Target is
- * deliberately not part of FLOW_STAGES: it must never become a Transformer input.
+ * Training-only nodes are rendered beside the five forward blocks. The visible
+ * training example and Target are deliberately not part of FLOW_STAGES: they
+ * must never become a Transformer input for their own prediction.
  */
 export const TRAINING_FLOW_STAGES: FlowStage[] = [
+  {
+    id: "example",
+    number: "B0",
+    title: "Обучающий пример",
+    subtitle: "источник target",
+    color: "#facc15",
+    soft: "rgba(250,204,21,.13)",
+    description: "Видимая фраза обучающего примера. Из неё отдельно извлекаются правильные следующие токены для Loss.",
+    formula: "train example → sequence[t + 1]",
+  },
   {
     id: "target",
     number: "B",

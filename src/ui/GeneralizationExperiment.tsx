@@ -8,6 +8,8 @@ import {
 import { tokenLabel } from "../sim/flow";
 import { fmt } from "../sim/math";
 import { AccuracyChart, ExplanationBody, ExplanationControls, LossChart, MetricCard, ProvenanceBadge, type ExplanationLevel } from "./LearningUI";
+import { StageExplanation } from "./StageExplanation";
+import type { FlowStageId } from "../data/stages";
 
 const STEPS = [
   { title: "Наборы и отсутствие leakage", simple: "Сначала фиксируем, какие фразы попали в train, holdout и novel. BPE и веса учатся только на train.", detailed: "Holdout содержит переставленные пары субъекта и объекта; novel содержит новые комбинации. Одинаковые нормализованные фразы не могут быть в двух наборах.", technical: "BPE = fit(train); θ updates = train only; evaluation(holdout/novel) = read-only" },
@@ -20,8 +22,28 @@ function lines(text: string): string[] {
   return text.split("\n").map((line) => line.trim()).filter(Boolean);
 }
 
-export function GeneralizationExperiment({ level, onLevel }: { level: ExplanationLevel; onLevel: (level: ExplanationLevel) => void }) {
-  const [step, setStep] = useState(0);
+export function GeneralizationExperiment({
+  level,
+  onLevel,
+  step: controlledStep,
+  onStep,
+  stage,
+  onCloseStage,
+}: {
+  level: ExplanationLevel;
+  onLevel: (level: ExplanationLevel) => void;
+  step?: number;
+  onStep?: (step: number) => void;
+  stage?: FlowStageId | null;
+  onCloseStage?: () => void;
+}) {
+  const [internalStep, setInternalStep] = useState(0);
+  const step = Math.min(Math.max(controlledStep ?? internalStep, 0), STEPS.length - 1);
+  const setStep = (next: number) => {
+    const clamped = Math.max(0, Math.min(STEPS.length - 1, next));
+    if (onStep) onStep(clamped);
+    else setInternalStep(clamped);
+  };
   const [epochs, setEpochs] = useState(20);
   const [trainDraft, setTrainDraft] = useState(DEFAULT_GENERALIZATION_SETS.train.join("\n"));
   const [holdoutDraft, setHoldoutDraft] = useState(DEFAULT_GENERALIZATION_SETS.holdout.join("\n"));
@@ -58,7 +80,7 @@ export function GeneralizationExperiment({ level, onLevel }: { level: Explanatio
     : "Запустите эксперимент, чтобы увидеть измеренную интерпретацию.";
 
   return (
-    <section className="rounded-2xl border border-amber-300/20 bg-[#0d1628]/95 p-4 md:p-5" aria-label="Эксперимент по обобщению модели">
+    <section className="lesson-section h-full overflow-y-auto rounded-2xl border border-amber-300/20 bg-[#0d1628]/95 p-4 md:p-5" aria-label="Эксперимент по обобщению модели" data-experiment-panel>
       <div className="flex flex-wrap items-start gap-3">
         <div className="mr-auto">
           <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-amber-300">Независимый эксперимент</div>
@@ -67,6 +89,8 @@ export function GeneralizationExperiment({ level, onLevel }: { level: Explanatio
         </div>
         <ProvenanceBadge type="real" />
       </div>
+      <p className="mt-2 text-[10px] leading-relaxed text-slate-500">3D справа показывает живую модель и сквозную фразу из шапки; loss/accuracy ниже вычислены независимой моделью эксперимента.</p>
+      {stage && <StageExplanation stage={stage} level={level} onClose={() => onCloseStage?.()} />}
 
       <div className="mt-4 flex flex-wrap items-end gap-2 rounded-xl border border-white/10 bg-white/[0.02] p-3">
         <label className="text-[11px] text-slate-400">Эпох <select aria-label="Эпох эксперимента" value={epochs} onChange={(event) => setEpochs(Number(event.target.value))} className="ml-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1.5 text-white">{[10, 20, 40, 60].map((value) => <option key={value} value={value}>{value}</option>)}</select></label>

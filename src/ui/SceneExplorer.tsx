@@ -3,11 +3,13 @@ import type { InferenceFlow } from "../sim/flow";
 import { tokenLabel } from "../sim/flow";
 import type { GPTNet } from "../sim/transformer";
 import type { TrainingCycleSnapshot } from "../sim/learning";
+import type { FlowStageId } from "../data/stages";
 import { fmt } from "../sim/math";
 import { TransformerScene } from "../scene/TransformerScene";
 import { DataFlowDiagram } from "./DataFlowDiagram";
 import { MatrixTable } from "./MatrixTable";
 import { ProvenanceBadge } from "./LearningUI";
+import { TOKEN_SELECT_CLASS } from "../tokenSelection";
 
 type DataView = "ep" | "qkv" | "attention" | "ffn";
 
@@ -42,6 +44,8 @@ export function SceneExplorer({
   afterFlow,
   training = false,
   onTrainingChange,
+  selectedStage,
+  onStageSelect,
   selectedToken,
   onTokenSelect,
   head,
@@ -60,6 +64,8 @@ export function SceneExplorer({
   afterFlow?: InferenceFlow;
   training?: boolean;
   trainingCycle?: TrainingCycleSnapshot | null;
+  selectedStage?: FlowStageId;
+  onStageSelect?: (id: FlowStageId) => void;
   showArchitecture?: boolean;
   compact?: boolean;
   onTrainingChange?: (training: boolean) => void;
@@ -142,7 +148,10 @@ export function SceneExplorer({
         afterFlow={afterFlow}
         training={training}
         trainingCycle={trainingCycle}
+        selected={selectedStage}
+        onStageSelect={onStageSelect}
         selectedToken={tokenIndex}
+        onTokenSelect={onTokenSelect}
         head={headIndex}
         gradientNorm={gradientNorm}
         step={step}
@@ -156,7 +165,7 @@ export function SceneExplorer({
         <div className="scene-tokens flex flex-wrap items-center gap-2">
           <span className="text-[10px] uppercase tracking-[0.12em] text-slate-500">Токен в 3D</span>
           <div className="flex max-w-full flex-wrap gap-1">
-            {flow.tokens.map((token, index) => <button key={`${token}-${index}`} type="button" data-scene-token={index} style={{ animationDelay: `${index * 55}ms` }} onClick={() => onTokenSelect(index)} aria-pressed={tokenIndex === index} className={`token-reveal rounded-md border px-2 py-1 font-mono text-[10px] ${tokenIndex === index ? "border-violet-300/60 bg-violet-400/20 text-violet-100" : "border-white/10 bg-white/5 text-slate-400"}`}>{tokenLabel(token)} <span className="opacity-60">#{flow.ids[index]}</span></button>)}
+            {flow.tokens.map((token, index) => <button key={`${token}-${index}`} type="button" data-scene-token={index} data-token-id={flow.ids[index]} data-token-label={tokenLabel(token)} data-token-selected={tokenIndex === index ? "true" : "false"} style={{ animationDelay: `${index * 55}ms` }} onClick={() => onTokenSelect(index)} aria-pressed={tokenIndex === index} className={`token-reveal rounded-md border px-2 py-1 font-mono text-[10px] ${tokenIndex === index ? TOKEN_SELECT_CLASS : "border-white/10 bg-white/5 text-slate-400"}`}>{tokenLabel(token)} <span className="opacity-60">#{flow.ids[index]}</span></button>)}
           </div>
           <label className="ml-auto text-[10px] text-slate-500">голова <select aria-label="Голова 3D-схемы" value={headIndex} onChange={(event) => onHead(Number(event.target.value))} className="ml-1 rounded-md border border-white/10 bg-white/5 px-2 py-1 text-white">{flow.attention.map((_, index) => <option key={index} value={index}>{index + 1}</option>)}</select></label>
         </div>
@@ -169,7 +178,7 @@ export function SceneExplorer({
         <div className="mt-3">
           {view === "ep" && <div className="grid gap-2 md:grid-cols-3"><Vector label={`E[id] · токен ${tokenLabel(flow.tokens[tokenIndex])}`} values={flow.embeddings[tokenIndex] ?? []} tone="violet" /><Vector label={`P[pos=${tokenIndex}]`} values={flow.positions[tokenIndex] ?? []} /><Vector label="E + P · вход Transformer" values={flow.x0[tokenIndex] ?? []} /></div>}
           {view === "qkv" && lastLayer && <div className="grid gap-2 md:grid-cols-3"><Vector label={`Q · голова ${headIndex + 1}`} values={headSlice(flow, lastLayer.Q[tokenIndex] ?? [], headIndex)} /><Vector label={`K · голова ${headIndex + 1}`} values={headSlice(flow, lastLayer.K[tokenIndex] ?? [], headIndex)} tone="violet" /><Vector label={`V · голова ${headIndex + 1}`} values={headSlice(flow, lastLayer.V[tokenIndex] ?? [], headIndex)} tone="amber" /></div>}
-          {view === "attention" && <div><MatrixTable matrix={lastLayer?.attn[headIndex] ?? []} rowLabels={flow.tokens.map(tokenLabel)} columnLabels={flow.tokens.map(tokenLabel)} heat ariaLabel="Тепловая карта attention 3D-схемы" /><p className="mt-1 text-[10px] text-slate-500">Нули в верхнем треугольнике — causal mask. Веса — реальный softmax выбранной головы.</p></div>}
+          {view === "attention" && <div><MatrixTable matrix={lastLayer?.attn[headIndex] ?? []} rowLabels={flow.tokens.map(tokenLabel)} columnLabels={flow.tokens.map(tokenLabel)} heat selectedRow={tokenIndex} selectedColumn={tokenIndex} onSelectRow={onTokenSelect} onSelectColumn={onTokenSelect} ariaLabel="Тепловая карта attention 3D-схемы" /><p className="mt-1 text-[10px] text-slate-500">Нули в верхнем треугольнике — causal mask. Веса — реальный softmax выбранной головы.</p></div>}
           {view === "ffn" && lastLayer && <div className="grid gap-2 md:grid-cols-2"><Vector label="FFN · скрытый слой после GELU" values={lastLayer.ffHidden[tokenIndex] ?? []} tone="violet" /><Vector label="FFN · выход" values={lastLayer.ffOut[tokenIndex] ?? []} /></div>}
         </div>
 

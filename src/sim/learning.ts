@@ -16,8 +16,8 @@ import { cloneParams, crossEntropyRow } from "./linalg";
 import { inferenceFlowFromIds, type InferenceFlow } from "./flow";
 import type { Vec } from "./math";
 
-export const LEARNING_SENTENCE = "кот сидит на окне";
-export const LEARNING_PREFIX = "кот сидит на";
+export const LEARNING_SENTENCE = "Кот сидит на окне";
+export const LEARNING_PREFIX = "Кот сидит на";
 
 /** A small compositional experiment: train seen pairs, hold out swaps, then test new pairs. */
 export const DEFAULT_GENERALIZATION_SETS: { train: string[]; holdout: string[]; novel: string[] } = {

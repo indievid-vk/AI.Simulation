@@ -113,10 +113,65 @@ input[type="range"]::-moz-range-thumb {
   background: rgba(148, 163, 184, 0.5);
 }
 
-/* The explanation comes first on mobile and becomes the left desktop column.
-   The 3D scene stays next to it instead of being pushed below a long text. */
+/* Shared lesson layout: explanation first, then the always-visible 3D model.
+   The same grid is used by every educational mode, not only by training. */
+.lesson-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.lesson-explanation,
+.lesson-scene {
+  min-width: 0;
+}
+.lesson-section {
+  min-width: 0;
+}
+.token-sync-bar--compact .token-sync-label { display: none; }
+.token-sync-bar--compact { scrollbar-width: thin; }
+/* Keep the existing training DOM compatible while making the visual order
+   explanation -> scene on both mobile and desktop. */
 .training-grid > .training-panel { order: -1; }
 .training-grid > .training-scene { order: 0; }
+
+@media (min-width: 1024px) {
+  .learning-app {
+    height: 100dvh;
+    overflow: hidden;
+  }
+  .learning-main {
+    min-height: 0;
+  }
+  .lesson-workspace {
+    grid-template-columns: minmax(0, 0.75fr) minmax(0, 1.25fr);
+    grid-template-rows: minmax(0, 1fr);
+    min-height: 0;
+  }
+  .lesson-explanation,
+  .lesson-scene {
+    min-height: 0;
+  }
+  .lesson-explanation {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .training-panel.lesson-explanation {
+    overflow: hidden;
+  }
+  .lesson-scene {
+    overflow: hidden;
+  }
+  .lesson-scene > .scene-compact {
+    display: flex;
+    height: 100%;
+    min-height: 0;
+    flex-direction: column;
+  }
+  .lesson-scene .scene-canvas {
+    flex: 1 1 0;
+    min-height: 160px;
+  }
+}
 
 /* Keep the 3D model and its current explanation together on desktop screens.
    Detailed data remains available in collapsible, independently scrollable panels. */
@@ -237,4 +292,41 @@ input[type="range"]::-moz-range-thumb {
 .scene-fullscreen .scene-token-panel {
   max-height: 32dvh;
   overflow-y: auto;
+}
+
+/* Open data panels must not make the mode/fullscreen controls unreachable. */
+.scene-compact > .scene-header {
+  position: relative;
+  z-index: 40;
+  background: #080f1e;
+}
+
+/* On phones the model is never buried below a long explanation. It remains
+   directly accessible with its fullscreen control; the current explanation
+   follows it and keeps the same controlled step. */
+@media (max-width: 1023px) {
+  .lesson-workspace > .lesson-scene { order: -1; }
+  .lesson-workspace > .lesson-explanation { order: 0; }
+  .phrase-editor > label {
+    flex: 1 0 100%;
+    width: 100%;
+  }
+  .phrase-editor > div { width: 100%; }
+  .training-focus .training-heading-subtitle,
+  .training-focus .training-ids,
+  .training-focus [data-training-level-description] { display: none; }
+  .training-focus .training-input > span { display: none; }
+  .training-focus .training-input { margin-top: 8px; }
+  .training-focus .training-input input { padding-top: 7px; padding-bottom: 7px; }
+  .training-focus .training-token-sync { margin-top: 8px; }
+}
+
+@media (min-width: 1024px) {
+  /* The scene stays fixed while the explanation column scrolls as a whole.
+     This avoids a tiny, unusable secondary viewport on short laptops. */
+  .training-panel.lesson-explanation { overflow-y: auto; }
+  .training-panel.lesson-explanation .training-secondary {
+    flex: 0 0 auto;
+    overflow: visible;
+  }
 }
