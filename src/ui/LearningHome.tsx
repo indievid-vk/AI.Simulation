@@ -56,14 +56,14 @@ export function LearningHome({
   };
 
   return (
-    <div className="min-h-screen bg-[#070d19] text-slate-200">
-      <header className="border-b border-white/10 bg-[#0a1222]/95">
-        <div className="mx-auto max-w-[1500px] px-4 py-3 md:px-7">
+    <div className={`min-h-screen bg-[#070d19] text-slate-200 ${mode === "learning" ? "lg:flex lg:h-screen lg:flex-col lg:overflow-hidden" : ""}`}>
+      <header className={`shrink-0 border-b border-white/10 bg-[#0a1222]/95 ${mode === "learning" ? "learning-header" : ""}`}>
+        <div className="header-inner mx-auto max-w-[1500px] px-4 py-3 md:px-7">
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400 to-indigo-500 font-mono text-[12px] font-bold text-white shadow-lg shadow-cyan-950/30">T</div>
             <div className="mr-auto">
               <div className="text-[13px] font-bold tracking-wide text-white">Transformer Studio</div>
-              <div className="text-[10px] uppercase tracking-[0.16em] text-slate-500">интерактивный учебный тренажёр</div>
+              <div className="header-subtitle text-[10px] uppercase tracking-[0.16em] text-slate-500">интерактивный учебный тренажёр</div>
             </div>
             <button type="button" onClick={onOpenLab} className="rounded-xl border border-cyan-300/30 bg-cyan-400/10 px-3 py-2 text-[11px] font-semibold text-cyan-100 transition hover:bg-cyan-400/20">Подробная лаборатория</button>
             <button type="button" onClick={onReset} className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-[11px] text-slate-300 transition hover:bg-white/10">Сбросить веса</button>
@@ -74,15 +74,15 @@ export function LearningHome({
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1500px] px-4 py-5 md:px-7 md:py-6">
-        <div className="mb-5 flex flex-wrap items-end gap-3">
+      <main className={`mx-auto max-w-[1500px] px-4 md:px-7 ${mode === "learning" ? "min-h-0 py-3 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:py-4" : "py-5 md:py-6"}`}>
+        {mode !== "learning" && <div className="mb-5 flex flex-wrap items-end gap-3">
           <div className="mr-auto max-w-3xl">
             <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-cyan-300">От простой идеи к формуле</div>
             <h1 className="mt-1 text-[24px] font-bold tracking-tight text-white md:text-[30px]">{currentMode.title}</h1>
             <p className="mt-2 text-[12px] leading-relaxed text-slate-400">Сначала объяснение простыми словами. Научный термин и формула открываются по запросу. Все числа помечены как реальный расчёт или упрощение.</p>
           </div>
           <div className="flex flex-wrap gap-2"><ProvenanceBadge type="real" /><ProvenanceBadge type="simplification" /><ProvenanceBadge type="illustration" /></div>
-        </div>
+        </div>}
 
         {(mode === "journey" || mode === "compare") && <label className="mb-5 block rounded-2xl border border-white/10 bg-[#0d1628]/90 p-4">
           <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">Входной текст</span>
@@ -99,7 +99,7 @@ export function LearningHome({
         {mode === "compare" && <ModeComparison net={net} text={text} onTrainContent={onTrainContent} level={level} onLevel={setLevel} />}
         {mode === "experiment" && <GeneralizationExperiment level={level} onLevel={setLevel} />}
 
-        <footer className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-4 text-[10px] text-slate-500">
+        <footer className={`${mode === "learning" ? "hidden" : "mt-6"} flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-4 text-[10px] text-slate-500`}>
           <span>Реальный Transformer · BPE · forward · backward · Adam · causal attention</span>
           <button type="button" onClick={onOpenLab} className="text-cyan-300 hover:text-cyan-100">Открыть полные тензоры и тесты →</button>
         </footer>

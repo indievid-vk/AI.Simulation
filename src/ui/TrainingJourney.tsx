@@ -23,36 +23,42 @@ import {
 const STEPS = [
   {
     title: "Prediction · только вход",
+    short: "Prediction",
     simple: "Сначала модель получает только входные токены и считает вероятности следующего токена. Правильный ответ ещё не нужен.",
     detailed: "Это forward-проход. В входном списке ids нет target: цель появится на следующем шаге урока, отдельно от predictions.",
     technical: "ids → E[id] + P[pos] → Transformer → logits → softmax → p",
   },
   {
     title: "Target · ответ отдельно",
+    short: "Target",
     simple: "Теперь добавляем правильный следующий токен как target. Это не вход модели и не часть её predictions.",
     detailed: "Target нужен только для сравнения предсказанной вероятности с правильным ответом. BPE может разбить слово на несколько target-токенов.",
     technical: "target = sequence[t + 1]; ids = sequence[0…t]; target ∉ ids по построению пары",
   },
   {
     title: "Loss · насколько ошиблась",
+    short: "Loss",
     simple: "Loss показывает, насколько мала была вероятность правильного токена. Чем меньше вероятность, тем больше ошибка.",
     detailed: "Cross-entropy считается для каждой позиции, затем усредняется. Последняя позиция и средний loss — разные числа.",
     technical: "L_t = −ln p_t(target_t); L = (1/T) Σ L_t",
   },
   {
     title: "Backpropagation · градиенты",
+    short: "Backprop",
     simple: "Backpropagation считает, как изменить каждый параметр, чтобы уменьшить loss. Пока это только вычисление градиентов.",
     detailed: "Градиент течёт назад через выходной слой, FFN, attention, нормализации и эмбеддинги. Веса в этом шаге ещё не меняются.",
     technical: "∇θ = ∂L/∂θ; затем один реальный backward-pass",
   },
   {
     title: "Adam · обновление весов",
+    short: "Adam",
     simple: "Adam немного сдвигает веса в сторону уменьшения ошибки. Ниже видно реальное изменение параметров после одного шага.",
     detailed: "Preview использует клон весов и клон Adam-state. Нажатие ниже применяет именно этот шаг к live-модели; preview сам ничего не меняет.",
     technical: "m = β₁m + (1−β₁)g; v = β₂v + (1−β₂)g²; θ ← θ − lr·m̂/(√v̂+ε)",
   },
   {
     title: "Новое предсказание · после шага",
+    short: "После шага",
     simple: "Теперь повторяем forward с обновлёнными весами и сравниваем predictions до и после обучения.",
     detailed: "Это не гарантирует, что каждая отдельная вероятность улучшится. Сравниваем именно измеренные значения текущего запуска.",
     technical: "θ_new = Adam(θ_old, ∇L); p_new = softmax(f(θ_new, ids))",
@@ -109,9 +115,9 @@ function EpochsPanel({ history, epoch, onTrain }: { history: HistoryPoint[]; epo
   const [count, setCount] = useState(5);
   const chartHistory = history.map((point) => ({ epoch: point.epoch, train: point.train, holdout: point.val, novel: point.test }));
   return (
-    <details className="mt-4 rounded-xl border border-white/10 bg-white/[0.02]">
+    <details className="training-epochs mt-4 rounded-xl border border-white/10 bg-white/[0.02]">
       <summary className="cursor-pointer px-3 py-2.5 text-[12px] font-semibold text-slate-300">Запустить несколько эпох на train</summary>
-      <div className="border-t border-white/10 p-3">
+      <div className="training-epochs-content border-t border-white/10 p-3">
         <p className="text-[11px] leading-relaxed text-slate-400">Эпоха проходит только по train-corpus. val/test используются только для read-only оценки.</p>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <label className="text-[11px] text-slate-400">Эпох <input type="number" min={1} max={100} value={count} onChange={(event) => setCount(Number(event.target.value))} aria-label="Эпох для учебного цикла" className="ml-1 w-20 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-white" /></label>
@@ -191,25 +197,27 @@ export function TrainingJourney({
   const sceneAfterFlow = sceneTraining ? cycle?.afterFlow : undefined;
 
   return (
-    <section className="rounded-2xl border border-emerald-300/20 bg-[#0d1628]/95 p-4 md:p-5" aria-label="Учебный цикл обучения">
-      <div className="flex flex-wrap items-start gap-3">
+    <section className={`training-focus rounded-2xl border border-emerald-300/20 bg-[#0d1628]/95 p-4 md:p-5 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-hidden`} aria-label="Учебный цикл обучения">
+      <div className="training-heading flex flex-wrap items-start gap-3">
         <div className="mr-auto">
           <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-300">{sceneTraining ? "Режим B · реальный training cycle" : "Режим C · использование модели"}</div>
           <h2 className="mt-1 text-[17px] font-bold text-white">{sceneTraining ? "Как нейросеть обучается?" : "Как используется обученная модель?"}</h2>
-          <p className="mt-1 text-[11px] text-slate-500">{sceneTraining ? "Prediction и target разделены: жёлтый поток идёт в Loss в обход Transformer." : "Только forward и предсказание. Target, Loss, Backpropagation и Adam не выполняются."}</p>
+          <p className="training-heading-subtitle mt-1 text-[11px] text-slate-500">{sceneTraining ? "Prediction и target разделены: жёлтый поток идёт в Loss в обход Transformer." : "Только forward и предсказание. Target, Loss, Backpropagation и Adam не выполняются."}</p>
         </div>
         <ProvenanceBadge type="real" />
       </div>
 
-      <label className="mt-4 block">
+      <label className="training-input mt-4 block">
         <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">{sceneTraining ? "Фраза для цикла обучения" : "Входной текст для использования модели"}</span>
         <input value={text} onChange={(event) => onText(event.target.value)} aria-label="Фраза для цикла обучения" placeholder={LEARNING_SENTENCE} className="mt-2 w-full rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-[14px] text-slate-100 outline-none focus:border-emerald-300/60" />
       </label>
-      {cycle && <p className="mt-2 text-[10px] text-slate-500">ids: [{cycle.ids.join(", ")}] · targets хранятся отдельно: [{cycle.targets.join(", ")}]</p>}
+      {cycle && <p className="training-ids mt-2 text-[10px] text-slate-500">ids: [{cycle.ids.join(", ")}] · targets хранятся отдельно: [{cycle.targets.join(", ")}]</p>}
       {sceneTraining && !cycle && <p role="alert" className="mt-2 rounded-lg bg-rose-400/10 p-2 text-[11px] text-rose-200">Не удалось построить цикл: введите непустую фразу.</p>}
 
-      <div className="mt-4">
+      <div className="training-grid mt-3 grid min-h-0 gap-3 lg:flex-1 lg:grid-cols-[minmax(340px,0.75fr)_minmax(0,1.25fr)] lg:grid-rows-1">
+        <div className="training-scene min-h-0 overflow-hidden">
         <SceneExplorer
+          compact
           net={net}
           flow={sceneFlow}
           afterFlow={sceneAfterFlow}
@@ -227,18 +235,23 @@ export function TrainingJourney({
           onPlaying={setPlaying}
           gradientNorm={sceneTraining ? cycle ? norms["слой 1 · Q,K,V"] ?? 0 : 0 : 0}
         />
-      </div>
-
+        </div>
+        <div className="training-panel relative min-h-0 lg:flex lg:flex-col lg:overflow-hidden">
       {sceneTraining ? <>
-      <nav className="mt-4 flex flex-wrap gap-1.5" aria-label="Этапы обучения">
-        {STEPS.map((item, index) => <button key={item.title} type="button" onClick={() => go(index)} aria-pressed={step === index} className={`rounded-lg border px-2.5 py-1.5 text-[10px] ${step === index ? "border-emerald-300/60 bg-emerald-400/15 text-emerald-100" : "border-white/10 bg-white/[0.03] text-slate-400"}`}><span className="mr-1 font-mono opacity-60">{index + 1}</span>{item.title}</button>)}
+      <nav className="training-steps mt-4 flex shrink-0 flex-wrap gap-1.5" aria-label="Этапы обучения">
+        {STEPS.map((item, index) => <button key={item.title} type="button" title={item.title} aria-label={item.title} onClick={() => go(index)} aria-pressed={step === index} className={`rounded-lg border px-2.5 py-1.5 text-[10px] ${step === index ? "border-emerald-300/60 bg-emerald-400/15 text-emerald-100" : "border-white/10 bg-white/[0.03] text-slate-400"}`}><span className="mr-1 font-mono opacity-60">{index + 1}</span>{item.short}</button>)}
       </nav>
 
-      <div className="mt-4 rounded-xl border border-white/10 bg-white/[0.02] p-3.5">
+      <div className="training-explanation training-step-explanation mt-4 shrink-0 rounded-xl border border-white/10 bg-white/[0.02] p-3.5">
         <div className="flex items-center gap-2"><span className="font-mono text-[11px] text-emerald-300">0{step + 1}</span><h3 className="text-[14px] font-bold text-white">{current.title}</h3></div>
         <ExplanationBody simple={current.simple} detailed={current.detailed} technical={current.technical} level={level} />
       </div>
 
+      <div className="training-controls shrink-0"><ExplanationControls level={level} onLevel={onLevel} step={step} total={STEPS.length} onPrev={() => go(step - 1)} onNext={() => go(step + 1)} /></div>
+      <div className="training-secondary min-h-0 lg:flex-1 lg:overflow-y-auto">
+      <details className="training-step-details mt-3 rounded-xl border border-white/10 bg-white/[0.02]">
+        <summary className="cursor-pointer px-3 py-2 text-[11px] font-semibold text-slate-300">Данные текущего шага</summary>
+        <div className="training-step-details-content max-h-[45vh] overflow-y-auto border-t border-white/10 p-3">
       {step === 0 && cycle && <div className="mt-3 grid gap-3 lg:grid-cols-2"><PredictionList title="Prediction до target" snapshot={cycle.before} /><div className="rounded-xl border border-cyan-300/20 bg-cyan-400/[0.05] p-3"><div className="text-[11px] font-semibold text-cyan-100">Что видит forward</div><p className="mt-2 break-words font-mono text-[12px] text-slate-300">[{cycle.ids.join(", ")}]</p><p className="mt-2 text-[11px] leading-relaxed text-slate-400">Target здесь ещё не показан и не передан в forward.</p><ProvenanceBadge type="real" /></div></div>}
 
       {step === 1 && cycle && <div className="mt-3 grid gap-3 sm:grid-cols-3"><MetricCard label="Target токен" value={tokenLabel(cycle.target.token)} note={`ID ${cycle.target.id} · показан только теперь`} tone="amber" /><MetricCard label="p(target) до обучения" value={`${(cycle.target.beforeProb * 100).toFixed(2)}%`} note="реальная вероятность из prediction" tone="cyan" /><MetricCard label="Loss последней позиции" value={fmt(cycle.target.beforeLoss, 4)} note="−ln p(target)" tone="green" /></div>}
@@ -257,10 +270,13 @@ export function TrainingJourney({
         {displayedTarget && <div className="mt-3 max-w-sm"><MetricCard label="p(target) после шага" value={`${(displayedTarget.afterProb * 100).toFixed(2)}%`} note={applied?.text === safeText ? "значение после реально применённого шага" : "значение на клоне preview"} tone="cyan" /></div>}
       </>}
       {applied?.text === safeText && <p className="mt-3 rounded-lg border border-emerald-300/20 bg-emerald-400/[0.06] p-2 text-[11px] text-emerald-100">Adam-шаг применён. Live-модель изменилась; ниже можно сравнить новое prediction с сохранённым до-шагом.</p>}
+        </div>
+      </details>
 
-      <ExplanationControls level={level} onLevel={onLevel} step={step} total={STEPS.length} onPrev={() => go(step - 1)} onNext={() => go(step + 1)} />
       <EpochsPanel history={history} epoch={epoch} onTrain={onTrain} />
-      </> : <div className="mt-4 rounded-xl border border-cyan-300/20 bg-cyan-400/[0.04] p-3.5" data-inference-panel>
+      </div>
+      </> : <div className="training-inference-panel mt-4 min-h-0 rounded-xl border border-cyan-300/20 bg-cyan-400/[0.04] p-3.5 lg:flex lg:flex-1 lg:flex-col lg:overflow-hidden" data-inference-panel>
+        <div className="training-inference-copy shrink-0">
         <div className="flex items-center gap-2"><span className="font-mono text-[11px] text-cyan-300">01</span><h3 className="text-[14px] font-bold text-white">Использование модели · только forward</h3></div>
         <ExplanationBody
           level={level}
@@ -268,7 +284,11 @@ export function TrainingJourney({
           detailed="В этом режиме не вызываются captureTrainingCycle, loss, backward и Adam. Веса и training step counter остаются неизменными."
           technical="inference: ids → E[id] + P[pos] → Transformer → logits → softmax; target = ∅"
         />
-        <div className="mt-3 grid gap-3 lg:grid-cols-2">
+        </div>
+        <details className="training-inference-details mt-3 min-h-0 rounded-xl border border-white/10 bg-white/[0.02]">
+          <summary className="cursor-pointer px-3 py-2 text-[11px] font-semibold text-slate-300">Prediction и IDs</summary>
+          <div className="training-inference-details-content max-h-[45vh] overflow-y-auto border-t border-white/10 p-3">
+        <div className="grid gap-3 lg:grid-cols-2">
           <PredictionList title="Предсказание без target" snapshot={fallbackFlowToSnapshot(fallbackFlow)} />
           <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
             <div className="text-[11px] font-semibold text-cyan-100">Что участвует в вычислении</div>
@@ -277,8 +297,12 @@ export function TrainingJourney({
             <ProvenanceBadge type="real" />
           </div>
         </div>
-        <ExplanationControls level={level} onLevel={onLevel} step={0} total={1} onPrev={() => {}} onNext={() => {}} />
+          </div>
+        </details>
+        <div className="training-controls shrink-0"><ExplanationControls level={level} onLevel={onLevel} step={0} total={1} onPrev={() => {}} onNext={() => {}} /></div>
       </div>}
+        </div>
+      </div>
     </section>
   );
 }
