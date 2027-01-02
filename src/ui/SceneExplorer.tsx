@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import type { InferenceFlow } from "../sim/flow";
 import { tokenLabel } from "../sim/flow";
 import type { GPTNet } from "../sim/transformer";
+import type { TrainingCycleSnapshot } from "../sim/learning";
 import { fmt } from "../sim/math";
 import { TransformerScene } from "../scene/TransformerScene";
+import { DataFlowDiagram } from "./DataFlowDiagram";
 import { MatrixTable } from "./MatrixTable";
 import { ProvenanceBadge } from "./LearningUI";
 
@@ -44,11 +46,15 @@ export function SceneExplorer({
   playing,
   onPlaying,
   gradientNorm = 0,
+  trainingCycle = null,
+  showArchitecture = false,
 }: {
   net: GPTNet;
   flow: InferenceFlow;
   afterFlow?: InferenceFlow;
   training?: boolean;
+  trainingCycle?: TrainingCycleSnapshot | null;
+  showArchitecture?: boolean;
   onTrainingChange?: (training: boolean) => void;
   selectedToken: number;
   onTokenSelect: (index: number) => void;
@@ -79,14 +85,23 @@ export function SceneExplorer({
       <div className="flex flex-wrap items-center gap-2 border-b border-white/10 px-3 py-2">
         <div className="mr-auto">
           <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-cyan-300">3D data flow · пять блоков</div>
-          <p className="mt-0.5 text-[10px] text-slate-500">{training ? "прямой проход и обратный градиентный поток" : "inference: только forward, веса не изменяются"}</p>
+          <p className="mt-0.5 text-[10px] text-slate-500">{training ? "два потока: вход + отдельный target → Loss → backward → Adam" : "один поток: вход → Transformer → предсказание; веса не изменяются"}</p>
         </div>
-        {onTrainingChange && <div className="flex rounded-lg border border-white/10 bg-white/[0.03] p-0.5" role="group" aria-label="Режим 3D-схемы">
-          <button type="button" onClick={() => onTrainingChange(false)} aria-pressed={!training} className={`rounded-md px-2 py-1 text-[10px] ${!training ? "bg-cyan-400/20 text-cyan-100" : "text-slate-400"}`}>Inference</button>
-          <button type="button" onClick={() => onTrainingChange(true)} aria-pressed={training} className={`rounded-md px-2 py-1 text-[10px] ${training ? "bg-emerald-400/20 text-emerald-100" : "text-slate-400"}`}>Training</button>
+        {onTrainingChange && !showArchitecture && <div className="flex rounded-lg border border-white/10 bg-white/[0.03] p-0.5" role="group" aria-label="Режим 3D-схемы">
+          <button type="button" onClick={() => onTrainingChange(true)} aria-pressed={training} className={`rounded-md px-2 py-1 text-[10px] ${training ? "bg-emerald-400/20 text-emerald-100" : "text-slate-400"}`}>Обучение</button>
+          <button type="button" onClick={() => onTrainingChange(false)} aria-pressed={!training} className={`rounded-md px-2 py-1 text-[10px] ${!training ? "bg-cyan-400/20 text-cyan-100" : "text-slate-400"}`}>Использование модели</button>
         </div>}
         <ProvenanceBadge type="real" />
       </div>
+
+      {showArchitecture && <DataFlowDiagram
+        training={training}
+        net={net}
+        flow={flow}
+        cycle={training ? trainingCycle : null}
+        gradientNorm={gradientNorm}
+        onTrainingChange={onTrainingChange}
+      />}
 
       <TransformerScene
         net={net}
@@ -122,7 +137,7 @@ export function SceneExplorer({
           {view === "ffn" && lastLayer && <div className="grid gap-2 md:grid-cols-2"><Vector label="FFN · скрытый слой после GELU" values={lastLayer.ffHidden[tokenIndex] ?? []} tone="violet" /><Vector label="FFN · выход" values={lastLayer.ffOut[tokenIndex] ?? []} /></div>}
         </div>
 
-        {training && afterFlow && <div className="mt-3 grid gap-2 sm:grid-cols-3"><div className="rounded-lg bg-white/[0.03] p-2"><div className="text-[10px] text-slate-500">prediction до</div><div className="mt-1 font-mono text-[11px] text-cyan-200">{tokenLabel(flow.candidates[0]?.token ?? "—")} · {((flow.candidates[0]?.prob ?? 0) * 100).toFixed(2)}%</div></div><div className="rounded-lg bg-white/[0.03] p-2"><div className="text-[10px] text-slate-500">prediction после</div><div className="mt-1 font-mono text-[11px] text-amber-200">{tokenLabel(afterFlow.candidates[0]?.token ?? "—")} · {((afterFlow.candidates[0]?.prob ?? 0) * 100).toFixed(2)}%</div></div><div className="rounded-lg bg-rose-400/[0.06] p-2"><div className="text-[10px] text-slate-500">‖∇ Q,K,V‖</div><div className="mt-1 font-mono text-[11px] text-rose-200">{fmt(gradientNorm, 5)}</div></div></div>}
+        {training && afterFlow && <div className="mt-3 grid gap-2 sm:grid-cols-3"><div className="rounded-lg bg-white/[0.03] p-2"><div className="text-[10px] text-slate-500">prediction до</div><div className="mt-1 font-mono text-[11px] text-cyan-200">{tokenLabel(flow.candidates[0]?.token ?? "—")} · {((flow.candidates[0]?.prob ?? 0) * 100).toFixed(2)}%</div></div><div className="rounded-lg bg-white/[0.03] p-2"><div className="text-[10px] text-slate-500">prediction после</div><div className="mt-1 font-mono text-[11px] text-cyan-200">{tokenLabel(afterFlow.candidates[0]?.token ?? "—")} · {((afterFlow.candidates[0]?.prob ?? 0) * 100).toFixed(2)}%</div></div><div className="rounded-lg bg-emerald-400/[0.06] p-2"><div className="text-[10px] text-slate-500">‖∇ Q,K,V‖</div><div className="mt-1 font-mono text-[11px] text-emerald-200">{fmt(gradientNorm, 5)}</div></div></div>}
       </div>
     </section>
   );

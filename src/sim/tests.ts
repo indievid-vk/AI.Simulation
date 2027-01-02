@@ -1,4 +1,4 @@
-import { trainBpe, bpeEncode, bpeDecode, BOS, EOS, UNK } from "./bpe";
+import { trainBpe, bpeEncode, bpeDecode, bpeTokens, BOS, EOS, UNK } from "./bpe";
 import {
   GPTNet,
   backward,
@@ -595,6 +595,35 @@ export function runTests(): TestResult[] {
       "Holdout/novel symbols не попадают в train-only BPE",
       same && !leaked && result.evaluationReadOnly,
       `sameTrainBpe=${same}, leaked=${leaked}, readOnly=${result.evaluationReadOnly}`,
+    );
+  }
+
+  /* 31 · every yellow target has an exact, separate source prefix */
+  {
+    const learner = smallNet(37);
+    const cycle = captureTrainingCycle(learner, "кот ловит мышь");
+    const sequence = [...cycle.ids, cycle.target.id];
+    const sequenceTokens = bpeTokens(learner.bpe, sequence);
+    const provenanceOk = cycle.targetProvenance.every((target, index) => {
+      const prefix = learner.forward(target.inputIds);
+      const last = prefix.probs.length - 1;
+      const expected = cycle.beforeFlow.probsByPosition[index][target.id];
+      return target.pairIndex === index &&
+        target.targetPosition === index + 1 &&
+        target.id === cycle.targets[index] &&
+        target.token === sequenceTokens[index + 1] &&
+        JSON.stringify(target.inputIds) === JSON.stringify(sequence.slice(0, index + 1)) &&
+        JSON.stringify(target.inputTokens) === JSON.stringify(sequenceTokens.slice(0, index + 1)) &&
+        Math.abs(prefix.probs[last][target.id] - expected) < 1e-9;
+    });
+    const finalPrefix = cycle.targetProvenance[cycle.targetProvenance.length - 1];
+    const inputSeparate = JSON.stringify(finalPrefix.inputIds) === JSON.stringify(cycle.ids)
+      && JSON.stringify(cycle.beforeFlow.ids) === JSON.stringify(cycle.ids)
+      && !("targets" in cycle.beforeFlow);
+    check(
+      "Target provenance показывает exact source prefix без входа target в forward",
+      provenanceOk && inputSeparate,
+      `targets=${cycle.targetProvenance.length}, final input=${finalPrefix.inputIds.length}, sequence=${sequence.length}`,
     );
   }
 

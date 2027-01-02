@@ -23,7 +23,7 @@ interface SceneCaptionOptions {
 function captionFor(stage: FlowStage, net: GPTNet, flow: InferenceFlow, options: SceneCaptionOptions = {}): string[] {
   const tokenIndex = Math.max(0, Math.min(options.selectedToken ?? 0, flow.tokens.length - 1));
   if (stage.id === "phrase") {
-    return [`«${flow.text.trim() || "Введите фразу"}»`, options.training ? "training cycle · target отдельно" : "inference · только forward"];
+    return [`«${flow.text.trim() || "Введите фразу"}»`, options.training ? "A: вход · B: target → Loss" : "inference · только forward"];
   }
   if (stage.id === "tokens") {
     const token = flow.tokens[tokenIndex];
@@ -129,11 +129,11 @@ function FlowGlyph({ stage, flow }: { stage: FlowStage; flow: InferenceFlow }) {
     <group position={[0, 1.5, 0.86]}>
       <mesh>
         <sphereGeometry args={[0.43, 32, 32]} />
-        <meshStandardMaterial color="#fcd34d" emissive="#b45309" emissiveIntensity={0.45} roughness={0.25} />
+        <meshStandardMaterial color="#67e8f9" emissive="#0891b2" emissiveIntensity={0.45} roughness={0.25} />
       </mesh>
       <mesh rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry args={[0.58, 0.68, 40]} />
-        <meshBasicMaterial color="#fcd34d" transparent opacity={0.65} side={THREE.DoubleSide} />
+        <meshBasicMaterial color="#67e8f9" transparent opacity={0.65} side={THREE.DoubleSide} />
       </mesh>
     </group>
   );
@@ -305,13 +305,12 @@ function CameraRig({ compact, zoom }: { compact: boolean; zoom: number }) {
   );
 }
 
-function SceneContent({ flow, net, selected, onSelect, captionOptions, training, paused, zoom }: {
+function SceneContent({ flow, net, selected, onSelect, captionOptions, paused, zoom }: {
   flow: InferenceFlow;
   net: GPTNet;
   selected: FlowStageId;
   onSelect: (id: FlowStageId) => void;
   captionOptions: SceneCaptionOptions;
-  training: boolean;
   paused: boolean;
   zoom: number;
 }) {
@@ -358,9 +357,11 @@ function SceneContent({ flow, net, selected, onSelect, captionOptions, training,
         </>
       )}
       {connectors.map((points, index) => (
-        <group key={index}>
-          <FlowPath points={points} color={FLOW_STAGES[index + 1].color} count={8} speed={0.22} active={!training && selected === FLOW_STAGES[index + 1].id} dimmed={training} paused={paused} />
-          {training && <FlowPath points={points} color="#fb7185" count={5} speed={0.16} reverse active radius={0.022} paused={paused} />}
+        <group key={index} data-scene-forward-connector={index + 1}>
+          {/* The forward path is always cyan. Training gradients are shown in
+              the separate data-flow diagram, never as a second answer entering
+              the Transformer. */}
+          <FlowPath points={points} color="#67e8f9" count={8} speed={0.22} active={selected === FLOW_STAGES[index + 1].id} paused={paused} />
         </group>
       ))}
       {FLOW_STAGES.map((stage, index) => (
@@ -431,10 +432,13 @@ export function TransformerScene({
   }, [isPlaying, selectedIndex, onStep, onSelect]);
 
   return (
-    <div className="relative h-[360px] w-full overflow-hidden rounded-xl border border-white/10 bg-[#070d19] md:h-[410px]" data-transformer-scene data-scene-step={selectedIndex + 1} data-scene-playing={isPlaying} data-scene-training={training}>
+    <div className="relative h-[360px] w-full overflow-hidden rounded-xl border border-white/10 bg-[#070d19] md:h-[410px]" data-transformer-scene data-scene-step={selectedIndex + 1} data-scene-playing={isPlaying} data-scene-training={training} data-scene-flow={training ? "training-two-streams" : "inference-single-stream"}>
       <Canvas shadows dpr={[1, 1.5]} camera={{ position: [0, 9.5, 19], fov: 42 }} gl={{ antialias: true }}>
-        <SceneContent flow={flow} net={net} selected={selectedId} onSelect={selectStage} captionOptions={{ training, afterFlow, selectedToken, head, gradientNorm }} training={training} paused={animationPaused} zoom={zoom} />
+        <SceneContent flow={flow} net={net} selected={selectedId} onSelect={selectStage} captionOptions={{ training, afterFlow, selectedToken, head, gradientNorm }} paused={animationPaused} zoom={zoom} />
       </Canvas>
+      <div className="pointer-events-none absolute right-3 top-3 rounded-lg border border-white/10 bg-[#070d19]/80 px-2.5 py-1.5 text-[10px] backdrop-blur-sm" data-scene-flow-legend>
+        {training ? <span><b className="text-cyan-200">A · вход</b><span className="mx-1 text-slate-500">+</span><b className="text-yellow-200">B · target → Loss</b></span> : <span className="text-cyan-200">только forward · один поток</span>}
+      </div>
       <div className="pointer-events-none absolute left-3 top-3 hidden rounded-lg border border-white/10 bg-[#070d19]/75 px-2.5 py-1.5 text-[10px] text-slate-400 backdrop-blur-sm md:block">
         3D · перетащите для вращения · колесо — масштаб
       </div>

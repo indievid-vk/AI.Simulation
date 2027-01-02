@@ -5,9 +5,8 @@ import {
   LEARNING_SENTENCE,
   type PredictionSnapshot,
   type TrainingCycleSnapshot,
-  type TrainingTarget,
 } from "../sim/learning";
-import { inferenceFlow, tokenLabel, type InferenceFlow } from "../sim/flow";
+import { inferenceFlow, tokenLabel } from "../sim/flow";
 import { fmt } from "../sim/math";
 import type { HistoryPoint } from "./TransformerLab";
 import { MatrixTable } from "./MatrixTable";
@@ -101,7 +100,7 @@ function ParameterChanges({ cycle }: { cycle: TrainingCycleSnapshot }) {
       <div className="space-y-1.5" aria-label="Изменение параметров после Adam">
         {entries.map(([name, value]) => <div key={name} className="grid grid-cols-[minmax(0,1fr)_54px] items-center gap-2 text-[10px]"><span className="truncate text-slate-400" title={name}>{name}</span><span className="text-right font-mono text-teal-200">Δ {fmt(value, 4)}</span><div className="col-span-2 h-1 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-teal-300" style={{ width: `${Math.min(100, value / max * 100)}%` }} /></div></div>)}
       </div>
-      {cycle.preview && <p className="text-[11px] text-slate-400">Средний loss всей пары: <span className="font-mono text-orange-200">{fmt(cycle.preview.loss, 4)}</span> → <span className="font-mono text-emerald-200">{fmt(cycle.preview.lossAfter, 4)}</span></p>}
+      {cycle.preview && <p className="text-[11px] text-slate-400">Средний loss всей пары: <span className="font-mono text-emerald-200">{fmt(cycle.preview.loss, 4)}</span> → <span className="font-mono text-emerald-200">{fmt(cycle.preview.lossAfter, 4)}</span></p>}
     </div>
   );
 }
@@ -153,16 +152,25 @@ export function TrainingJourney({
   const [sceneTraining, setSceneTraining] = useState(true);
   const [selectedToken, setSelectedToken] = useState(0);
   const [head, setHead] = useState(0);
-  const [applied, setApplied] = useState<{ text: string; before: PredictionSnapshot; after: PredictionSnapshot; target: TrainingTarget; beforeFlow: InferenceFlow; afterFlow: InferenceFlow; gradientNorm: number } | null>(null);
+  const [applied, setApplied] = useState<{ text: string; cycle: TrainingCycleSnapshot } | null>(null);
   const safeText = text.trim() || LEARNING_SENTENCE;
-  const cycle = useMemo(() => {
+  const currentCycle = useMemo(() => {
+    // Inference must not even capture a training preview: that would run
+    // backward and Adam on a clone behind the user's back.
+    if (!sceneTraining) return null;
     try { return captureTrainingCycle(net, safeText); } catch { return null; }
-  }, [net, safeText, version]);
+  }, [net, safeText, version, sceneTraining]);
   const fallbackFlow = useMemo(() => inferenceFlow(net, safeText), [net, safeText, version]);
+  // After an applied update, keep showing the exact snapshot that was applied.
+  // A new live preview is used only when the user applies the next step.
+  const cycle = sceneTraining
+    ? applied?.text === safeText ? applied.cycle : currentCycle
+    : null;
   const flow = cycle?.beforeFlow ?? fallbackFlow;
   const norms = cycle ? gradNorms(cycle.grads) : {};
 
   useEffect(() => { setApplied(null); setStep(0); }, [text, epoch]);
+  useEffect(() => { setStep(0); setPlaying(false); }, [sceneTraining]);
 
   const go = (next: number) => {
     setStep(Math.max(0, Math.min(STEPS.length - 1, next)));
@@ -170,35 +178,35 @@ export function TrainingJourney({
   };
 
   const apply = () => {
-    if (!cycle) return;
+    if (!currentCycle) return;
     onTrainContent(safeText);
-    setApplied({ text: safeText, before: cycle.before, after: cycle.after, target: cycle.target, beforeFlow: cycle.beforeFlow, afterFlow: cycle.afterFlow, gradientNorm: norms["слой 1 · Q,K,V"] ?? 0 });
+    setApplied({ text: safeText, cycle: currentCycle });
   };
 
   const current = STEPS[step];
-  const displayedBefore = applied?.text === safeText ? applied.before : cycle?.before;
-  const displayedAfter = applied?.text === safeText ? applied.after : cycle?.after;
-  const displayedTarget = applied?.text === safeText ? applied.target : cycle?.target;
-  const sceneFlow = !sceneTraining ? fallbackFlow : applied?.text === safeText ? applied.beforeFlow : flow;
-  const sceneAfterFlow = sceneTraining ? applied?.text === safeText ? applied.afterFlow : cycle?.afterFlow : undefined;
+  const displayedBefore = cycle?.before;
+  const displayedAfter = cycle?.after;
+  const displayedTarget = cycle?.target;
+  const sceneFlow = !sceneTraining ? fallbackFlow : flow;
+  const sceneAfterFlow = sceneTraining ? cycle?.afterFlow : undefined;
 
   return (
     <section className="rounded-2xl border border-emerald-300/20 bg-[#0d1628]/95 p-4 md:p-5" aria-label="Учебный цикл обучения">
       <div className="flex flex-wrap items-start gap-3">
         <div className="mr-auto">
-          <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-300">Режим B · реальный training cycle</div>
-          <h2 className="mt-1 text-[17px] font-bold text-white">Как нейросеть обучается?</h2>
-          <p className="mt-1 text-[11px] text-slate-500">Prediction и target разделены. Preview не трогает live-веса.</p>
+          <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-300">{sceneTraining ? "Режим B · реальный training cycle" : "Режим C · использование модели"}</div>
+          <h2 className="mt-1 text-[17px] font-bold text-white">{sceneTraining ? "Как нейросеть обучается?" : "Как используется обученная модель?"}</h2>
+          <p className="mt-1 text-[11px] text-slate-500">{sceneTraining ? "Prediction и target разделены: жёлтый поток идёт в Loss в обход Transformer." : "Только forward и предсказание. Target, Loss, Backpropagation и Adam не выполняются."}</p>
         </div>
         <ProvenanceBadge type="real" />
       </div>
 
       <label className="mt-4 block">
-        <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">Фраза для цикла обучения</span>
+        <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">{sceneTraining ? "Фраза для цикла обучения" : "Входной текст для использования модели"}</span>
         <input value={text} onChange={(event) => onText(event.target.value)} aria-label="Фраза для цикла обучения" placeholder={LEARNING_SENTENCE} className="mt-2 w-full rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-[14px] text-slate-100 outline-none focus:border-emerald-300/60" />
       </label>
       {cycle && <p className="mt-2 text-[10px] text-slate-500">ids: [{cycle.ids.join(", ")}] · targets хранятся отдельно: [{cycle.targets.join(", ")}]</p>}
-      {!cycle && <p role="alert" className="mt-2 rounded-lg bg-rose-400/10 p-2 text-[11px] text-rose-200">Не удалось построить цикл: введите непустую фразу.</p>}
+      {sceneTraining && !cycle && <p role="alert" className="mt-2 rounded-lg bg-rose-400/10 p-2 text-[11px] text-rose-200">Не удалось построить цикл: введите непустую фразу.</p>}
 
       <div className="mt-4">
         <SceneExplorer
@@ -207,6 +215,8 @@ export function TrainingJourney({
           afterFlow={sceneAfterFlow}
           training={sceneTraining}
           onTrainingChange={setSceneTraining}
+          trainingCycle={cycle}
+          showArchitecture
           selectedToken={selectedToken}
           onTokenSelect={setSelectedToken}
           head={head}
@@ -215,10 +225,11 @@ export function TrainingJourney({
           onStep={go}
           playing={playing}
           onPlaying={setPlaying}
-          gradientNorm={sceneTraining ? applied?.text === safeText ? applied.gradientNorm : cycle ? norms["слой 1 · Q,K,V"] ?? 0 : 0 : 0}
+          gradientNorm={sceneTraining ? cycle ? norms["слой 1 · Q,K,V"] ?? 0 : 0 : 0}
         />
       </div>
 
+      {sceneTraining ? <>
       <nav className="mt-4 flex flex-wrap gap-1.5" aria-label="Этапы обучения">
         {STEPS.map((item, index) => <button key={item.title} type="button" onClick={() => go(index)} aria-pressed={step === index} className={`rounded-lg border px-2.5 py-1.5 text-[10px] ${step === index ? "border-emerald-300/60 bg-emerald-400/15 text-emerald-100" : "border-white/10 bg-white/[0.03] text-slate-400"}`}><span className="mr-1 font-mono opacity-60">{index + 1}</span>{item.title}</button>)}
       </nav>
@@ -230,25 +241,44 @@ export function TrainingJourney({
 
       {step === 0 && cycle && <div className="mt-3 grid gap-3 lg:grid-cols-2"><PredictionList title="Prediction до target" snapshot={cycle.before} /><div className="rounded-xl border border-cyan-300/20 bg-cyan-400/[0.05] p-3"><div className="text-[11px] font-semibold text-cyan-100">Что видит forward</div><p className="mt-2 break-words font-mono text-[12px] text-slate-300">[{cycle.ids.join(", ")}]</p><p className="mt-2 text-[11px] leading-relaxed text-slate-400">Target здесь ещё не показан и не передан в forward.</p><ProvenanceBadge type="real" /></div></div>}
 
-      {step === 1 && cycle && <div className="mt-3 grid gap-3 sm:grid-cols-3"><MetricCard label="Target токен" value={tokenLabel(cycle.target.token)} note={`ID ${cycle.target.id} · показан только теперь`} tone="amber" /><MetricCard label="p(target) до обучения" value={`${(cycle.target.beforeProb * 100).toFixed(2)}%`} note="реальная вероятность из prediction" tone="green" /><MetricCard label="Loss последней позиции" value={fmt(cycle.target.beforeLoss, 4)} note="−ln p(target)" tone="rose" /></div>}
+      {step === 1 && cycle && <div className="mt-3 grid gap-3 sm:grid-cols-3"><MetricCard label="Target токен" value={tokenLabel(cycle.target.token)} note={`ID ${cycle.target.id} · показан только теперь`} tone="amber" /><MetricCard label="p(target) до обучения" value={`${(cycle.target.beforeProb * 100).toFixed(2)}%`} note="реальная вероятность из prediction" tone="cyan" /><MetricCard label="Loss последней позиции" value={fmt(cycle.target.beforeLoss, 4)} note="−ln p(target)" tone="green" /></div>}
 
-      {step === 2 && cycle && <div className="mt-3 space-y-3"><div className="grid gap-2 sm:grid-cols-3"><MetricCard label="Loss последней позиции" value={fmt(cycle.target.beforeLoss, 4)} note="−ln вероятности target" tone="rose" /><MetricCard label="Средний loss пары" value={fmt(cycle.preview.loss, 4)} note="среднее по всем content-позициям" tone="amber" /><MetricCard label="Loss после preview Adam" value={fmt(cycle.preview.lossAfter, 4)} note="на клоне весов" tone="green" /></div><div className="flex flex-wrap gap-1.5">{cycle.positionLosses.map((value, index) => <span key={index} className="rounded-lg bg-white/5 px-2 py-1 font-mono text-[10px] text-slate-300">t{index + 1}: {fmt(value, 3)}</span>)}</div><p className="text-[10px] text-slate-500"><ProvenanceBadge type="real" /> Все значения пересчитаны из current forward и target.</p></div>}
+      {step === 2 && cycle && <div className="mt-3 space-y-3"><div className="grid gap-2 sm:grid-cols-3"><MetricCard label="Loss последней позиции" value={fmt(cycle.target.beforeLoss, 4)} note="−ln вероятности target" tone="green" /><MetricCard label="Средний loss пары" value={fmt(cycle.preview.loss, 4)} note="среднее по всем content-позициям" tone="green" /><MetricCard label="Loss после preview Adam" value={fmt(cycle.preview.lossAfter, 4)} note="на клоне весов" tone="green" /></div><div className="flex flex-wrap gap-1.5">{cycle.positionLosses.map((value, index) => <span key={index} className="rounded-lg bg-white/5 px-2 py-1 font-mono text-[10px] text-slate-300">t{index + 1}: {fmt(value, 3)}</span>)}</div><p className="text-[10px] text-slate-500"><ProvenanceBadge type="real" /> Все значения пересчитаны из current forward и target.</p></div>}
 
-      {step === 3 && cycle && <div className="mt-3 space-y-3"><div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{Object.entries(norms).map(([name, value]) => <MetricCard key={name} label={name} value={fmt(value, 4)} note="Frobenius norm реального градиента" tone="rose" />)}</div>{level >= 1 && <MatrixTable matrix={cycle.grads.layers[0]?.Wq ?? []} rowLabels={Array.from({ length: cycle.grads.layers[0]?.Wq.length ?? 0 }, (_, index) => `Wq ${index + 1}`)} maxRows={4} maxColumns={4} heat ariaLabel="Градиент Wq" />}</div>}
+      {step === 3 && cycle && <div className="mt-3 space-y-3"><div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{Object.entries(norms).map(([name, value]) => <MetricCard key={name} label={name} value={fmt(value, 4)} note="Frobenius norm реального градиента" tone="green" />)}</div>{level >= 1 && <MatrixTable matrix={cycle.grads.layers[0]?.Wq ?? []} rowLabels={Array.from({ length: cycle.grads.layers[0]?.Wq.length ?? 0 }, (_, index) => `Wq ${index + 1}`)} maxRows={4} maxColumns={4} heat ariaLabel="Градиент Wq" />}</div>}
 
       {step === 4 && cycle && <div className="mt-3"><ParameterChanges cycle={cycle} /><button type="button" onClick={apply} className="mt-3 rounded-xl bg-emerald-500 px-4 py-2 text-[12px] font-bold text-white">Применить этот Adam-шаг</button><p className="mt-2 text-[10px] text-slate-500">Кнопка применяет content-пары к live-модели. До нажатия preview работал только на клоне.</p></div>}
 
       {step === 5 && <>
         <div className="mt-3 grid gap-3 lg:grid-cols-2">
           <PredictionList title={applied?.text === safeText ? "Prediction до применённого шага" : "Prediction до Adam"} snapshot={displayedBefore ?? fallbackFlowToSnapshot(fallbackFlow)} />
-          <PredictionList title={applied?.text === safeText ? "Prediction после применённого Adam-шага" : "Prediction после Adam · preview"} snapshot={displayedAfter ?? fallbackFlowToSnapshot(fallbackFlow)} tone="amber" />
+          <PredictionList title={applied?.text === safeText ? "Prediction после применённого Adam-шага" : "Prediction после Adam · preview"} snapshot={displayedAfter ?? fallbackFlowToSnapshot(fallbackFlow)} />
         </div>
-        {displayedTarget && <div className="mt-3 max-w-sm"><MetricCard label="p(target) после шага" value={`${(displayedTarget.afterProb * 100).toFixed(2)}%`} note={applied?.text === safeText ? "значение после реально применённого шага" : "значение на клоне preview"} tone="green" /></div>}
+        {displayedTarget && <div className="mt-3 max-w-sm"><MetricCard label="p(target) после шага" value={`${(displayedTarget.afterProb * 100).toFixed(2)}%`} note={applied?.text === safeText ? "значение после реально применённого шага" : "значение на клоне preview"} tone="cyan" /></div>}
       </>}
       {applied?.text === safeText && <p className="mt-3 rounded-lg border border-emerald-300/20 bg-emerald-400/[0.06] p-2 text-[11px] text-emerald-100">Adam-шаг применён. Live-модель изменилась; ниже можно сравнить новое prediction с сохранённым до-шагом.</p>}
 
       <ExplanationControls level={level} onLevel={onLevel} step={step} total={STEPS.length} onPrev={() => go(step - 1)} onNext={() => go(step + 1)} />
       <EpochsPanel history={history} epoch={epoch} onTrain={onTrain} />
+      </> : <div className="mt-4 rounded-xl border border-cyan-300/20 bg-cyan-400/[0.04] p-3.5" data-inference-panel>
+        <div className="flex items-center gap-2"><span className="font-mono text-[11px] text-cyan-300">01</span><h3 className="text-[14px] font-bold text-white">Использование модели · только forward</h3></div>
+        <ExplanationBody
+          level={level}
+          simple="Модель получает входной текст, токенизирует его и вычисляет предсказание. Правильный ответ не нужен и не передаётся в Transformer."
+          detailed="В этом режиме не вызываются captureTrainingCycle, loss, backward и Adam. Веса и training step counter остаются неизменными."
+          technical="inference: ids → E[id] + P[pos] → Transformer → logits → softmax; target = ∅"
+        />
+        <div className="mt-3 grid gap-3 lg:grid-cols-2">
+          <PredictionList title="Предсказание без target" snapshot={fallbackFlowToSnapshot(fallbackFlow)} />
+          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
+            <div className="text-[11px] font-semibold text-cyan-100">Что участвует в вычислении</div>
+            <p className="mt-2 break-words font-mono text-[11px] text-slate-300">ids: [{fallbackFlow.ids.join(", ")}]</p>
+            <p className="mt-2 text-[11px] leading-relaxed text-slate-400">Loss, Backpropagation и Adam отсутствуют. live steps: {net.steps}.</p>
+            <ProvenanceBadge type="real" />
+          </div>
+        </div>
+        <ExplanationControls level={level} onLevel={onLevel} step={0} total={1} onPrev={() => {}} onNext={() => {}} />
+      </div>}
     </section>
   );
 }

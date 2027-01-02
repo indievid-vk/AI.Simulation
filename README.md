@@ -51,14 +51,31 @@ node /tmp/tests.mjs
 
 ### 2. «Как нейросеть обучается?»
 
-Отдельный training cycle:
+В режиме обучения схема показывает два независимых потока, которые встречаются
+только в Loss:
 
 ```
-prediction → отдельный target → Loss → backpropagation → Adam → новое prediction
+A: текст → токенизация → векторы → Transformer → prediction ─┐
+                                                             ├→ Loss → backpropagation → Adam
+B: обучающая выборка → target → отдельный жёлтый маршрут ────┘
 ```
+
+В режиме **«Использование модели»** остаётся только один голубой поток:
+
+```
+текст → токенизация → векторы → Transformer → предсказание
+```
+
+Loss, Backpropagation, Adam и правильный ответ в нём отсутствуют. Переключатель
+перестраивает не только подписи, но и сам набор вычислений: в inference не вызывается
+dаже training preview на клоне.
 
 - Сначала forward получает только input IDs и формирует prediction.
 - Target извлекается после prediction и хранится отдельно; он не попадает в inference-flow.
+- Нажатие на жёлтый target показывает обучающий пример, полную content-последовательность,
+  позицию target и exact input prefix, который использовался для его предсказания.
+- Цвета потоков: голубой — вход и prediction, жёлтый — правильный ответ, зелёный —
+  ошибка, градиенты и обновление параметров.
 - Видимый учебный цикл использует content next-token пары без служебного `<eos>` в последней
   цели. Обычный API модели по-прежнему поддерживает полную последовательность с EOS.
 - **Preview** выполняет один реальный Adam-шаг на клонированных параметрах и клонированном
@@ -103,11 +120,13 @@ BPE обучается, а все обновления весов использ
 - воспроизведение/пауза, следующий и предыдущий шаг;
 - выбор токена и attention head;
 - реальные E/P/E+P, Q/K/V, causal attention, FFN, вероятности и норма градиента;
-- inference/training переключатель в training mode;
-- прямой поток и обратный gradient flow, predictions до/после обновления.
+- переключатель «Обучение» / «Использование модели» перестраивает схему данных;
+- отдельная интерактивная `DataFlowDiagram` показывает два потока при обучении и один при inference;
+- predictions до/после обновления и реальные градиенты показываются отдельно.
 
 Числа на 3D-подписях и в панели данных — реальные значения текущего forward. Визуальные
-упрощения помечаются отдельно.
+упрощения помечаются отдельно. На мобильном схема перестраивается вертикально, без
+горизонтальной прокрутки страницы.
 
 ## Пометки достоверности чисел
 
@@ -148,12 +167,13 @@ logits = h · Eᵀ                              # связанный выход�
 По умолчанию основная модель: `d_model=16`, 2 heads, 1 layer, FFN 32, контекст 16,
 словарь до 128 токенов, Adam, seed 7. Архитектура и corpus доступны в Detailed Lab.
 
-## Результаты тестов: 30/30
+## Результаты тестов: 31/31
 
 Набор проходит в Node и в панели лаборатории. Помимо прежних проверок BPE, causal mask,
 attention, численных градиентов, backprop, generation и checkpoint, добавлены проверки:
 
 - content target отделён от prediction, а live-веса не меняются при capture;
+- каждый target имеет exact source prefix и позицию в обучающем примере;
 - Adam preview совпадает с реальным `trainPairs` update;
 - inference/generation сохраняют веса и step counter;
 - generalization experiment использует train-only BPE и read-only evaluation;
@@ -189,11 +209,12 @@ src/
     learning.ts      training snapshots и generalization experiment
     parameters.ts    живые параметры и их подсчёт
     corpus.ts        учебный корпус
-    tests.ts         30 автоматических проверок
+    tests.ts         31 автоматическая проверка
   ui/
     LearningHome.tsx       главный экран и навигация режимов
     LearningJourney.tsx    пошаговый путь понимания текста
-    TrainingJourney.tsx    prediction → target → loss → Adam cycle
+    TrainingJourney.tsx    два режима: training и inference
+    DataFlowDiagram.tsx    два потока при обучении, один при использовании
     ModeComparison.tsx     inference/training сравнение и live checks
     GeneralizationExperiment.tsx
     SceneExplorer.tsx      данные и контролы 3D-схемы
