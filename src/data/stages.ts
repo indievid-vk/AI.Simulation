@@ -1,4 +1,14 @@
-export type FlowStageId = "phrase" | "tokens" | "vectors" | "transformer" | "next";
+export type FlowStageId =
+  | "phrase"
+  | "tokens"
+  | "vectors"
+  | "transformer"
+  | "next"
+  | "example"
+  | "target"
+  | "loss"
+  | "backprop"
+  | "adam";
 
 export interface FlowStage {
   id: FlowStageId;
@@ -66,3 +76,71 @@ export const FLOW_STAGES: FlowStage[] = [
 ];
 
 export const FLOW_STAGE_BY_ID = new Map(FLOW_STAGES.map((stage) => [stage.id, stage]));
+
+/**
+ * Training-only nodes are rendered beside the five forward blocks. The visible
+ * training example and Target are deliberately not part of FLOW_STAGES: they
+ * must never become a Transformer input for their own prediction.
+ */
+export const TRAINING_FLOW_STAGES: FlowStage[] = [
+  {
+    id: "example",
+    number: "B0",
+    title: "Обучающий пример",
+    subtitle: "источник target",
+    color: "#facc15",
+    soft: "rgba(250,204,21,.13)",
+    description: "Видимая фраза обучающего примера. Из неё отдельно извлекаются правильные следующие токены для Loss.",
+    formula: "train example → sequence[t + 1]",
+  },
+  {
+    id: "target",
+    number: "B",
+    title: "Target",
+    subtitle: "правильный ответ",
+    color: "#facc15",
+    soft: "rgba(250,204,21,.13)",
+    description: "Следующий токен обучающего примера передаётся отдельным маршрутом в Loss.",
+    formula: "target = sequence[t + 1]",
+  },
+  {
+    id: "loss",
+    number: "L",
+    title: "Loss",
+    subtitle: "ошибка предсказания",
+    color: "#4ade80",
+    soft: "rgba(74,222,128,.13)",
+    description: "Cross-entropy сравнивает prediction и target вне Transformer.",
+    formula: "L = −ln p(target)",
+  },
+  {
+    id: "backprop",
+    number: "∇",
+    title: "Backprop",
+    subtitle: "вычисление градиентов",
+    color: "#4ade80",
+    soft: "rgba(74,222,128,.13)",
+    description: "Обратный проход вычисляет, как параметры повлияли на ошибку.",
+    formula: "∇θ = ∂L/∂θ",
+  },
+  {
+    id: "adam",
+    number: "θ",
+    title: "Adam",
+    subtitle: "обновление параметров",
+    color: "#4ade80",
+    soft: "rgba(74,222,128,.13)",
+    description: "Adam применяет градиенты к весам только после явной команды пользователя.",
+    formula: "θ ← θ − lr · m̂ / (√v̂ + ε)",
+  },
+];
+
+/** Maps the six lesson steps to the block that should be active in the scene. */
+export const TRAINING_STEP_STAGES: FlowStageId[] = [
+  "next",
+  "target",
+  "loss",
+  "backprop",
+  "adam",
+  "next",
+];

@@ -24,7 +24,7 @@ export default function App() {
   }
   const net = netRef.current;
 
-  const [text, setText] = useState("кот сидит на окне");
+  const [text, setText] = useState("Кот сидит на окне");
   const [cfg, setCfg] = useState<GPTConfig>(DEFAULT_GPT);
   const [corpus, setCorpus] = useState<string[]>(DEFAULT_CORPUS);
   const [splits, setSplits] = useState<SplitData>(INITIAL_SPLITS);

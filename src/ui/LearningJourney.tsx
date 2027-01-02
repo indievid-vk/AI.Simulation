@@ -4,6 +4,7 @@ import type { InferenceFlow } from "../sim/flow";
 import { tokenLabel } from "../sim/flow";
 import { fmt } from "../sim/math";
 import { MatrixTable } from "./MatrixTable";
+import { TOKEN_SELECT_CLASS } from "../tokenSelection";
 import {
   ExplanationBody,
   ExplanationControls,
@@ -82,19 +83,21 @@ function AttentionMatrix({
   tokens,
   selectedToken,
   onSelectToken,
+  tokenIds,
 }: {
   matrix: number[][];
   tokens: string[];
   selectedToken: number;
   onSelectToken: (index: number) => void;
+  tokenIds?: number[];
 }) {
   return (
     <div className="overflow-x-auto rounded-lg border border-white/10">
       <table className="border-collapse font-mono text-[10px] tabular-nums">
         <thead><tr><th className="p-1.5 text-left font-normal text-slate-500">токен</th>{tokens.map((token, index) => <th key={index} className="min-w-10 px-1.5 py-1.5 text-center font-normal text-slate-500">{tokenLabel(token)}</th>)}</tr></thead>
         <tbody>{matrix.map((row, rowIndex) => (
-          <tr key={rowIndex} className={rowIndex === selectedToken ? "bg-cyan-400/10" : ""}>
-            <th className="p-1.5 text-right font-normal"><button type="button" onClick={() => onSelectToken(rowIndex)} className="text-slate-400 hover:text-cyan-200">{tokenLabel(tokens[rowIndex])}</button></th>
+          <tr key={rowIndex} className={rowIndex === selectedToken ? "bg-violet-400/10" : ""}>
+            <th className="p-1.5 text-right font-normal"><button type="button" data-token-index={rowIndex} data-token-id={tokenIds?.[rowIndex]} data-token-label={tokenLabel(tokens[rowIndex])} data-token-selected={rowIndex === selectedToken ? "true" : "false"} aria-pressed={rowIndex === selectedToken} onClick={() => onSelectToken(rowIndex)} className={`rounded px-1 ${rowIndex === selectedToken ? TOKEN_SELECT_CLASS : "text-slate-400 hover:text-cyan-200"}`}>{tokenLabel(tokens[rowIndex])}</button></th>
             {row.map((value, column) => {
               const masked = column > rowIndex;
               return <td key={column} title={masked ? "будущее запрещено causal-маской" : `${fmt(value, 3)}`} className="h-7 min-w-10 border border-white/5 px-1 text-center" style={masked ? { background: "repeating-linear-gradient(45deg,#182338 0 3px,transparent 3px 6px)" } : { background: `rgba(34,211,238,${0.06 + value * 0.8})` }}>{masked ? "×" : fmt(value, 2)}</td>;
@@ -116,6 +119,7 @@ export function LearningJourney({
   onTokenSelect,
   level,
   onLevel,
+  variant = "understanding",
 }: {
   net: GPTNet;
   flow: InferenceFlow;
@@ -126,8 +130,10 @@ export function LearningJourney({
   onTokenSelect: (index: number) => void;
   level: ExplanationLevel;
   onLevel: (level: ExplanationLevel) => void;
+  variant?: "understanding" | "inference";
 }) {
   const [head, setHead] = useState(0);
+  const inference = variant === "inference";
   const [generated, setGenerated] = useState<string | null>(null);
   const last = flow.layers[flow.layers.length - 1];
   const tokenIndex = Math.max(0, Math.min(selectedToken, flow.tokens.length - 1));
@@ -140,12 +146,12 @@ export function LearningJourney({
   };
 
   return (
-    <section className="rounded-2xl border border-cyan-300/20 bg-[#0d1628]/95 p-4 md:p-5" aria-label="Учебный путь: как нейросеть понимает текст">
+    <section className={`lesson-section h-full rounded-2xl border border-cyan-300/20 bg-[#0d1628]/95 p-4 md:p-5 ${inference ? "inference-lesson" : ""}`} aria-label={inference ? "Использование модели: только forward" : "Учебный путь: как нейросеть понимает текст"} data-inference-panel={inference ? "" : undefined}>
       <div className="flex flex-wrap items-start gap-3">
         <div className="mr-auto">
-          <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-cyan-300">Режим A · пошаговое путешествие</div>
-          <h2 className="mt-1 text-[17px] font-bold text-white">Как нейросеть понимает текст?</h2>
-          <p className="mt-1 text-[11px] text-slate-500">Сначала простая идея, затем научное название и формулы — только по запросу.</p>
+          <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-cyan-300">{inference ? "Режим · использование модели" : "Режим · пошаговое понимание текста"}</div>
+          <h2 className="mt-1 text-[17px] font-bold text-white">{inference ? "Как используется обученная модель?" : "Как нейросеть понимает текст?"}</h2>
+          <p className="mt-1 text-[11px] text-slate-500">{inference ? "Один голубой поток: текст → токены → векторы → Transformer → вероятности. Target, Loss, Backpropagation и Adam не участвуют." : "Сначала простая идея, затем научное название и формулы — только по запросу."}</p>
         </div>
         <ProvenanceBadge type="real" />
       </div>
@@ -170,7 +176,7 @@ export function LearningJourney({
       {step === 1 && (
         <div className="mt-3 space-y-3">
           <div className="flex flex-wrap gap-1.5" aria-label="Токены предложения">
-            {flow.tokens.map((token, index) => <button key={`${token}-${index}`} type="button" data-token-index={index} style={{ animationDelay: `${index * 55}ms` }} onClick={() => onTokenSelect(index)} aria-pressed={tokenIndex === index} className={`token-reveal rounded-lg border px-2.5 py-1.5 font-mono text-[11px] ${tokenIndex === index ? "border-violet-300/60 bg-violet-400/20 text-violet-100" : "border-white/10 bg-white/5 text-slate-300"}`}>{tokenLabel(token)} <span className="ml-1 text-violet-300">#{flow.ids[index]}</span></button>)}
+            {flow.tokens.map((token, index) => <button key={`${token}-${index}`} type="button" data-token-index={index} data-token-id={flow.ids[index]} data-token-label={tokenLabel(token)} data-token-selected={tokenIndex === index ? "true" : "false"} style={{ animationDelay: `${index * 55}ms` }} onClick={() => onTokenSelect(index)} aria-pressed={tokenIndex === index} className={`token-reveal rounded-lg border px-2.5 py-1.5 font-mono text-[11px] ${tokenIndex === index ? TOKEN_SELECT_CLASS : "border-white/10 bg-white/5 text-slate-300"}`}>{tokenLabel(token)} <span className="ml-1 text-violet-300">#{flow.ids[index]}</span></button>)}
           </div>
           <div className="grid gap-2 sm:grid-cols-3">
             <MetricCard label="Исходный фрагмент" value={tokenLabel(flow.tokens[tokenIndex])} note="именно этот кусочек текста обрабатывается отдельно" />
@@ -182,13 +188,13 @@ export function LearningJourney({
 
       {step === 2 && (
         <div className="mt-3 space-y-3">
-          <div className="flex flex-wrap gap-1.5">{flow.tokens.map((token, index) => <button key={index} type="button" onClick={() => onTokenSelect(index)} className={`rounded-md px-2 py-1 font-mono text-[10px] ${tokenIndex === index ? "bg-indigo-400/25 text-indigo-100" : "bg-white/5 text-slate-400"}`}>{tokenLabel(token)}</button>)}</div>
+          <div className="flex flex-wrap gap-1.5">{flow.tokens.map((token, index) => <button key={index} type="button" data-token-index={index} data-token-id={flow.ids[index]} data-token-label={tokenLabel(token)} data-token-selected={tokenIndex === index ? "true" : "false"} onClick={() => onTokenSelect(index)} aria-pressed={tokenIndex === index} className={`rounded-md border px-2 py-1 font-mono text-[10px] ${tokenIndex === index ? TOKEN_SELECT_CLASS : "border-white/10 bg-white/5 text-slate-400"}`}>{tokenLabel(token)}</button>)}</div>
           <div className="grid gap-2 md:grid-cols-3">
             <VectorValues label={`E[id] · реальный вектор`} values={flow.embeddings[tokenIndex]} />
             <VectorValues label={`P[pos] · позиция`} values={flow.positions[tokenIndex]} />
             <VectorValues label={`E + P · вход Transformer`} values={flow.x0[tokenIndex]} />
           </div>
-          {level >= 1 && <div className="grid gap-2 lg:grid-cols-3"><MatrixTable matrix={[flow.embeddings[tokenIndex]]} rowLabels={[tokenLabel(flow.tokens[tokenIndex])]} maxColumns={8} ariaLabel="Эмбеддинг выбранного токена" /><MatrixTable matrix={[flow.positions[tokenIndex]]} rowLabels={[`позиция ${tokenIndex}`]} maxColumns={8} ariaLabel="Позиционный вектор" /><MatrixTable matrix={[flow.x0[tokenIndex]]} rowLabels={[tokenLabel(flow.tokens[tokenIndex])]} maxColumns={8} ariaLabel="Сумма эмбеддинга и позиции" /></div>}
+          {level >= 1 && <div className="grid gap-2 lg:grid-cols-3"><MatrixTable matrix={flow.embeddings} rowLabels={flow.tokens.map(tokenLabel)} selectedRow={tokenIndex} onSelectRow={onTokenSelect} maxColumns={8} ariaLabel="Эмбеддинги токенов: ID выбирает строку E" /><MatrixTable matrix={flow.positions} rowLabels={flow.tokens.map((_, index) => `позиция ${index}`)} selectedRow={tokenIndex} onSelectRow={onTokenSelect} maxColumns={8} ariaLabel="Позиционные векторы" /><MatrixTable matrix={flow.x0} rowLabels={flow.tokens.map(tokenLabel)} selectedRow={tokenIndex} onSelectRow={onTokenSelect} maxColumns={8} ariaLabel="Сумма эмбеддинга и позиции" /></div>}
           <div className="rounded-lg border border-amber-300/20 bg-amber-400/[0.05] p-2.5 text-[11px] text-amber-100"><ProvenanceBadge type="illustration" /><span className="ml-2">Учебный пример формата: [0.25, −0.41, 0.83, 0.12]. Настоящие значения выше вычислены моделью; их размерность — {net.cfg.dModel}.</span></div>
         </div>
       )}
@@ -196,7 +202,7 @@ export function LearningJourney({
       {step === 3 && (
         <div className="mt-3 space-y-3">
           <div className="flex flex-wrap items-center gap-2"><label className="text-[11px] text-slate-400">Голова <select aria-label="Голова внимания" value={head} onChange={(event) => setHead(Number(event.target.value))} className="ml-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-white">{flow.attention.map((_, index) => <option key={index} value={index}>голова {index + 1}</option>)}</select></label><span className="text-[10px] text-slate-500">нажмите на токен слева, чтобы изменить строку внимания</span></div>
-          <AttentionMatrix matrix={attention} tokens={flow.tokens} selectedToken={tokenIndex} onSelectToken={onTokenSelect} />
+          <AttentionMatrix matrix={attention} tokens={flow.tokens} tokenIds={flow.ids} selectedToken={tokenIndex} onSelectToken={onTokenSelect} />
           <p className="text-[10px] text-slate-500">× — будущий токен, запрещённый causal-маской. Значения весов — реальный softmax модели.</p>
           {level >= 1 && <div className="grid gap-2 md:grid-cols-3"><VectorValues label="Q · что ищет текущий токен" values={last.Q[tokenIndex]} /><VectorValues label="K · как другие могут быть найдены" values={last.K[tokenIndex]} /><VectorValues label="V · какую информацию передаёт" values={last.V[tokenIndex]} /></div>}
           {level >= 2 && <p className="rounded-lg bg-white/[0.03] p-2 font-mono text-[11px] text-cyan-100">scores = QKᵀ / √dₖ → causal mask → softmax → weights × V</p>}

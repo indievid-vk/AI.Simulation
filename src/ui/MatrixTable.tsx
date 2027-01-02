@@ -9,6 +9,10 @@ export function MatrixTable({
   maxRows,
   maxColumns,
   ariaLabel = "Числовая матрица",
+  selectedRow,
+  selectedColumn,
+  onSelectRow,
+  onSelectColumn,
 }: {
   matrix: Mat;
   rowLabels?: string[];
@@ -17,6 +21,10 @@ export function MatrixTable({
   maxRows?: number;
   maxColumns?: number;
   ariaLabel?: string;
+  selectedRow?: number;
+  selectedColumn?: number;
+  onSelectRow?: (index: number) => void;
+  onSelectColumn?: (index: number) => void;
 }) {
   const rows = maxRows === undefined ? matrix.length : Math.min(maxRows, matrix.length);
   const columns = maxColumns === undefined
@@ -32,18 +40,18 @@ export function MatrixTable({
           <tr>
             {rowLabels && <th className="sticky left-0 z-20 bg-[#111a2e] px-2 py-1.5 text-left font-sans text-[10px] font-medium text-slate-500">токен</th>}
             {Array.from({ length: columns }, (_, column) => (
-              <th key={column} className="min-w-[54px] px-2 py-1.5 text-right font-normal text-slate-500">
-                {columnLabels?.[column] ?? `d${column + 1}`}
+              <th key={column} className={`min-w-[54px] px-2 py-1.5 text-right font-normal ${selectedColumn === column ? "bg-violet-400/10 text-violet-100" : "text-slate-500"}`} data-matrix-column-selected={selectedColumn === column ? "true" : undefined}>
+                {onSelectColumn ? <button type="button" data-matrix-column={column} onClick={() => onSelectColumn(column)} className="hover:text-violet-200">{columnLabels?.[column] ?? `d${column + 1}`}</button> : columnLabels?.[column] ?? `d${column + 1}`}
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
           {Array.from({ length: rows }, (_, row) => (
-            <tr key={row} className="border-t border-white/5">
+            <tr key={row} className={`border-t border-white/5 ${selectedRow === row ? "bg-violet-400/10" : ""}`} data-matrix-row-selected={selectedRow === row ? "true" : undefined}>
               {rowLabels && (
-                <th className="sticky left-0 z-[5] max-w-[150px] truncate bg-[#0d1628] px-2 py-1.5 text-left font-sans text-[10px] font-normal text-slate-400" title={rowLabels[row]}>
-                  {rowLabels[row]}
+                <th className={`sticky left-0 z-[5] max-w-[150px] truncate bg-[#0d1628] px-2 py-1.5 text-left font-sans text-[10px] font-normal ${selectedRow === row ? "text-violet-100" : "text-slate-400"}`} title={rowLabels[row]} data-matrix-row-selected={selectedRow === row ? "true" : undefined}>
+                  {onSelectRow ? <button type="button" data-matrix-row={row} onClick={() => onSelectRow(row)} className="hover:text-violet-200">{rowLabels[row]}</button> : rowLabels[row]}
                 </th>
               )}
               {Array.from({ length: columns }, (_, column) => {
@@ -52,7 +60,8 @@ export function MatrixTable({
                 return (
                   <td
                     key={column}
-                    className="px-2 py-1.5 text-right text-slate-300"
+                    className={`px-2 py-1.5 text-right ${selectedColumn === column ? "text-violet-100 ring-1 ring-inset ring-violet-300/30" : "text-slate-300"}`}
+                    data-matrix-cell-selected={selectedRow === row && selectedColumn === column ? "true" : undefined}
                     style={heat ? { background: value < 0 ? `rgba(251,113,133,${intensity})` : `rgba(56,189,248,${intensity})` } : undefined}
                     title={`${rowLabels?.[row] ?? `строка ${row + 1}`}, ${columnLabels?.[column] ?? `d${column + 1}`}: ${fmt(value, 5)}`}
                   >

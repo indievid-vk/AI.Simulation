@@ -3,18 +3,27 @@ import * as THREE from "three";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Billboard, ContactShadows, Edges, Grid, OrbitControls } from "@react-three/drei";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
-import { FLOW_STAGES, type FlowStage, type FlowStageId } from "../data/stages";
+import {
+  FLOW_STAGES,
+  TRAINING_FLOW_STAGES,
+  TRAINING_STEP_STAGES,
+  type FlowStage,
+  type FlowStageId,
+} from "../data/stages";
 import { tokenLabel, type InferenceFlow } from "../sim/flow";
+import type { TrainingCycleSnapshot } from "../sim/learning";
 import type { GPTNet } from "../sim/transformer";
 import { fmt } from "../sim/math";
 import { FlowPath } from "./Flows";
 import { makeBadgeTexture, makeNoteTexture, makeTitleTexture } from "../three/textures";
+import { TOKEN_SELECT_COLOR } from "../tokenSelection";
 
 type Vec3 = [number, number, number];
 
 interface SceneCaptionOptions {
   training?: boolean;
   afterFlow?: InferenceFlow;
+  trainingCycle?: TrainingCycleSnapshot | null;
   selectedToken?: number;
   head?: number;
   gradientNorm?: number;
@@ -44,6 +53,39 @@ function captionFor(stage: FlowStage, net: GPTNet, flow: InferenceFlow, options:
     else lines.push(`attention · ${net.cfg.nHeads} голов · FFN ${net.cfg.dFF}`);
     return lines;
   }
+  if (stage.id === "example") {
+    return [`train: «${flow.text.trim() || "—"}»`, "источник target · отдельный жёлтый маршрут"];
+  }
+  if (stage.id === "target") {
+    const cycle = options.trainingCycle;
+    if (!cycle) return ["target", "правильный ответ → Loss"];
+    return [
+      `target: ${tokenLabel(cycle.target.token)} #${cycle.target.id}`,
+      `p(target) ${(cycle.target.beforeProb * 100).toFixed(2)}% · L ${fmt(cycle.target.beforeLoss, 3)}`,
+    ];
+  }
+  if (stage.id === "loss") {
+    const cycle = options.trainingCycle;
+    return cycle
+      ? [`L = ${fmt(cycle.preview.loss, 4)}`, "CE(prediction, target) · вне Transformer"]
+      : ["Loss", "ожидает prediction и target"];
+  }
+  if (stage.id === "backprop") {
+    return [
+      "∇θ = ∂L/∂θ",
+      `‖∇ Q,K,V‖ ${fmt(options.gradientNorm ?? 0, 4)}`,
+    ];
+  }
+  if (stage.id === "adam") {
+    const cycle = options.trainingCycle;
+    if (!cycle) return ["Adam", "обновление θ по команде"];
+    const before = cycle.beforeParams.layers[0]?.Wq[0]?.[0];
+    const after = cycle.afterParams.layers[0]?.Wq[0]?.[0];
+    return [
+      `Wq[0][0] ${fmt(before ?? NaN, 4)} → ${fmt(after ?? NaN, 4)}`,
+      `Adam · live steps ${net.adam.step}`,
+    ];
+  }
   const best = flow.candidates[0];
   if (options.training && options.afterFlow) {
     const after = options.afterFlow.candidates[0];
@@ -55,7 +97,12 @@ function captionFor(stage: FlowStage, net: GPTNet, flow: InferenceFlow, options:
   return best ? [`${tokenLabel(best.token)} · ${(best.prob * 100).toFixed(1)}%`, `ID ${best.id} · real softmax`] : ["Введите фразу"];
 }
 
-function FlowGlyph({ stage, flow }: { stage: FlowStage; flow: InferenceFlow }) {
+function FlowGlyph({ stage, flow, selectedToken, onTokenSelect }: {
+  stage: FlowStage;
+  flow: InferenceFlow;
+  selectedToken: number;
+  onTokenSelect?: (index: number) => void;
+}) {
   if (stage.id === "phrase") {
     return (
       <group position={[0, 1.5, 0.86]}>
@@ -69,39 +116,63 @@ function FlowGlyph({ stage, flow }: { stage: FlowStage; flow: InferenceFlow }) {
     );
   }
   if (stage.id === "tokens") {
-    const tokens = flow.tokens.slice(0, 5);
+    const tokens = flow.tokens;
+    const spacing = Math.min(0.43, 2.2 / Math.max(1, tokens.length - 1));
     return (
       <group position={[0, 1.5, 0.86]}>
-        {tokens.map((token, index) => (
-          <group key={`${token}-${index}`} position={[(index - (tokens.length - 1) / 2) * 0.43, 0, 0]}>
-            <mesh>
-              <boxGeometry args={[0.32, 0.48, 0.12]} />
-              <meshStandardMaterial color="#a78bfa" transparent opacity={0.72} roughness={0.25} />
-            </mesh>
-            <Edges color="#ddd6fe" lineWidth={1} />
-          </group>
-        ))}
+        {tokens.map((token, index) => {
+          const selected = index === selectedToken;
+          return (
+            <group
+              key={`${token}-${index}`}
+              position={[(index - (tokens.length - 1) / 2) * spacing, 0, 0]}
+              scale={selected ? 1.16 : 1}
+              onClick={(event) => {
+                event.stopPropagation();
+                onTokenSelect?.(index);
+              }}
+            >
+              <mesh>
+                <boxGeometry args={[0.32, 0.48, 0.12]} />
+                <meshStandardMaterial
+                  color={selected ? TOKEN_SELECT_COLOR : "#a78bfa"}
+                  emissive={selected ? TOKEN_SELECT_COLOR : "#000000"}
+                  emissiveIntensity={selected ? 0.55 : 0}
+                  transparent
+                  opacity={selected ? 1 : 0.72}
+                  roughness={0.25}
+                />
+              </mesh>
+              <Edges color={selected ? "#f5f3ff" : "#ddd6fe"} lineWidth={selected ? 2.5 : 1} />
+            </group>
+          );
+        })}
       </group>
     );
   }
   if (stage.id === "vectors") {
-    const rows = flow.embeddings.slice(0, 4);
+    const rows = flow.embeddings;
     const max = Math.max(0.0001, ...rows.flatMap((row) => row.slice(0, 4).map(Math.abs)));
+    const rowSpacing = Math.min(0.34, 2.4 / Math.max(1, rows.length - 1));
     return (
       <group position={[0, 1.5, 0.86]}>
-        {rows.flatMap((row, rowIndex) => row.slice(0, 4).map((value, column) => (
-          <mesh
-            key={`${rowIndex}-${column}`}
-            position={[(column - 1.5) * 0.34, (1.5 - rowIndex) * 0.34, 0]}
-          >
-            <boxGeometry args={[0.25, 0.25, 0.08]} />
-            <meshBasicMaterial
-              color={value < 0 ? "#fb7185" : "#818cf8"}
-              transparent
-              opacity={0.2 + Math.abs(value) / max * 0.7}
-            />
-          </mesh>
-        )))}
+        {rows.flatMap((row, rowIndex) => row.slice(0, 4).map((value, column) => {
+          const selected = rowIndex === selectedToken;
+          return (
+            <mesh
+              key={`${rowIndex}-${column}`}
+              position={[(column - 1.5) * 0.34, ((rows.length - 1) / 2 - rowIndex) * rowSpacing, 0]}
+            >
+              <boxGeometry args={[0.25, 0.25, 0.08]} />
+              <meshBasicMaterial
+                color={selected ? TOKEN_SELECT_COLOR : value < 0 ? "#fb7185" : "#818cf8"}
+                transparent
+                opacity={selected ? 0.95 : 0.2 + Math.abs(value) / max * 0.7}
+              />
+              {selected && <Edges color="#f5f3ff" lineWidth={1.5} />}
+            </mesh>
+          );
+        }))}
       </group>
     );
   }
@@ -122,6 +193,17 @@ function FlowGlyph({ stage, flow }: { stage: FlowStage; flow: InferenceFlow }) {
             <meshBasicMaterial color={stage.color} transparent opacity={0.45} />
           </mesh>
         ))}
+      </group>
+    );
+  }
+  if (stage.id === "example" || stage.id === "target" || stage.id === "loss" || stage.id === "backprop" || stage.id === "adam") {
+    return (
+      <group position={[0, 1.5, 0.86]}>
+        <mesh>
+          <boxGeometry args={[1.05, 1.05, 0.22]} />
+          <meshStandardMaterial color={stage.color} transparent opacity={0.58} roughness={0.25} />
+        </mesh>
+        <Edges color={stage.color} lineWidth={2} />
       </group>
     );
   }
@@ -149,6 +231,8 @@ function FlowBlock({
   onSelect,
   captionOptions,
   paused = false,
+  selectedToken,
+  onTokenSelect,
 }: {
   stage: FlowStage;
   index: number;
@@ -159,6 +243,8 @@ function FlowBlock({
   onSelect: (id: FlowStageId) => void;
   captionOptions: SceneCaptionOptions;
   paused?: boolean;
+  selectedToken: number;
+  onTokenSelect?: (index: number) => void;
 }) {
   const group = useRef<THREE.Group>(null);
   const shell = useRef<THREE.Mesh>(null);
@@ -215,7 +301,7 @@ function FlowBlock({
           <boxGeometry args={[2.15, 2.25, 0.1]} />
           <meshBasicMaterial color={stage.color} transparent opacity={0.1} />
         </mesh>
-        <FlowGlyph stage={stage} flow={flow} />
+        <FlowGlyph stage={stage} flow={flow} selectedToken={selectedToken} onTokenSelect={onTokenSelect} />
         <pointLight position={[0, 1.5, 0.8]} color={stage.color} distance={5} intensity={selected ? 2.4 : 0.8} />
         <Billboard position={[0, 0.32, 1.0]}>
           <mesh raycast={() => null} renderOrder={3}>
@@ -240,12 +326,18 @@ function FlowBlock({
   );
 }
 
-function CameraRig({ compact, zoom }: { compact: boolean; zoom: number }) {
+function CameraRig({ compact, zoom, training }: { compact: boolean; zoom: number; training: boolean }) {
   const controls = useRef<OrbitControlsImpl | null>(null);
   const { camera, size } = useThree();
+  // A fullscreen phone canvas is much taller than the inline compact canvas.
+  // Use the extra height for a closer, more readable default camera.
+  const expanded = compact && size.height > 450;
   const baseDistance = useRef(20);
   const desiredDistance = useRef(20);
-  const target = useRef<Vec3>(compact ? [0, 2, 0] : [0, 1.4, 0]);
+  const controlsTarget: Vec3 = training
+    ? compact ? expanded ? [0, -6, 0] : [0, -7, 0] : [0, -2, 0]
+    : compact ? [0, 2, 0] : [0, 1.4, 0];
+  const target = useRef<Vec3>(controlsTarget);
   const layout = useRef("");
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
@@ -253,16 +345,20 @@ function CameraRig({ compact, zoom }: { compact: boolean; zoom: number }) {
   useEffect(() => {
     const aspect = size.width / Math.max(1, size.height);
     const base = Math.hypot(4.6, 10);
-    const distance = compact ? 26 : Math.max(base, 12.8 / (Math.tan((42 * Math.PI) / 360) * aspect));
+    const distance = training
+      ? compact ? expanded ? 42 : 50 : Math.max(base * 1.2, 23)
+      : compact ? 26 : Math.max(base, 12.8 / (Math.tan((42 * Math.PI) / 360) * aspect));
     baseDistance.current = distance;
     desiredDistance.current = distance / zoomRef.current;
-    const nextTarget: Vec3 = compact ? [0, 2, 0] : [0, 1.4, 0];
+    const nextTarget = controlsTarget;
     target.current = nextTarget;
-    const key = `${compact}-${size.width}-${size.height}`;
+    const key = `${compact}-${training}-${size.width}-${size.height}`;
     if (layout.current !== key) {
       layout.current = key;
       const scale = distance / base;
-      const position: Vec3 = compact ? [0, 3, desiredDistance.current] : [0, 1.4 + 4.6 * scale, 10 * scale / zoomRef.current];
+      const position: Vec3 = compact
+        ? training ? [0, nextTarget[1] + 3, desiredDistance.current] : [0, 3, desiredDistance.current]
+        : [0, nextTarget[1] + 4.6 * scale, 10 * scale / zoomRef.current];
       camera.position.set(...position);
       camera.lookAt(...nextTarget);
     }
@@ -270,7 +366,7 @@ function CameraRig({ compact, zoom }: { compact: boolean; zoom: number }) {
       controls.current.target.set(...nextTarget);
       controls.current.update();
     }
-  }, [compact, camera, size.width, size.height]);
+  }, [compact, camera, size.width, size.height, training]);
 
   useEffect(() => { desiredDistance.current = baseDistance.current / zoom; }, [zoom]);
 
@@ -300,12 +396,12 @@ function CameraRig({ compact, zoom }: { compact: boolean; zoom: number }) {
       maxDistance={60}
       maxPolarAngle={Math.PI / 2.08}
       minPolarAngle={0.18}
-      target={compact ? [0, 2, 0] : [0, 1.4, 0]}
+      target={controlsTarget}
     />
   );
 }
 
-function SceneContent({ flow, net, selected, onSelect, captionOptions, paused, zoom }: {
+function SceneContent({ flow, net, selected, onSelect, captionOptions, paused, zoom, training, selectedToken, onTokenSelect }: {
   flow: InferenceFlow;
   net: GPTNet;
   selected: FlowStageId;
@@ -313,6 +409,9 @@ function SceneContent({ flow, net, selected, onSelect, captionOptions, paused, z
   captionOptions: SceneCaptionOptions;
   paused: boolean;
   zoom: number;
+  training: boolean;
+  selectedToken: number;
+  onTokenSelect?: (index: number) => void;
 }) {
   const { size } = useThree();
   const compact = size.width < 640;
@@ -337,6 +436,31 @@ function SceneContent({ flow, net, selected, onSelect, captionOptions, paused, z
     ];
   }), [positions, compact]);
 
+  const trainingPositions = useMemo<Partial<Record<FlowStageId, Vec3>>>(() => compact ? {
+    example: [0, -10, 0],
+    target: [-2.5, -14, 0],
+    loss: [2.5, -14, 0],
+    backprop: [-2.5, -18, 0],
+    adam: [2.5, -18, 0],
+  } : {
+    example: [-10, -5.5, 0.8],
+    target: [-5, -5.5, 0.8],
+    loss: [0, -5.5, 0.8],
+    backprop: [5, -5.5, 0.8],
+    adam: [10, -5.5, 0.8],
+  }, [compact]);
+  const pointFor = (id: FlowStageId): Vec3 => trainingPositions[id] ?? [0, 0, 0];
+  const path = (from: Vec3, to: Vec3, lift = 0): Vec3[] => [
+    from,
+    [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2 + lift, (from[2] + to[2]) / 2 + 0.5],
+    to,
+  ];
+  const predictionActive = selected === "next" || selected === "loss";
+  const exampleActive = selected === "example";
+  const targetActive = selected === "target" || selected === "loss" || exampleActive;
+  const lossActive = selected === "loss" || selected === "backprop";
+  const adamActive = selected === "backprop" || selected === "adam";
+
   return (
     <>
       <color attach="background" args={["#070d19"]} />
@@ -346,7 +470,7 @@ function SceneContent({ flow, net, selected, onSelect, captionOptions, paused, z
       <directionalLight position={[10, 16, 12]} intensity={1.15} color="#dbeafe" castShadow />
       <directionalLight position={[-12, 8, -8]} intensity={0.35} color="#818cf8" />
       <pointLight position={[0, 7, 12]} intensity={0.9} color="#38bdf8" distance={40} />
-      {!compact && (
+      {!compact && !training && (
         <>
           <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 0]} receiveShadow>
             <planeGeometry args={[80, 80]} />
@@ -358,16 +482,27 @@ function SceneContent({ flow, net, selected, onSelect, captionOptions, paused, z
       )}
       {connectors.map((points, index) => (
         <group key={index} data-scene-forward-connector={index + 1}>
-          {/* The forward path is always cyan. Training gradients are shown in
-              the separate data-flow diagram, never as a second answer entering
-              the Transformer. */}
+          {/* Forward is always cyan. The yellow target path is rendered
+              separately below and meets the prediction only at Loss. */}
           <FlowPath points={points} color="#67e8f9" count={8} speed={0.22} active={selected === FLOW_STAGES[index + 1].id} paused={paused} />
         </group>
       ))}
       {FLOW_STAGES.map((stage, index) => (
-        <FlowBlock key={stage.id} stage={stage} index={index} position={positions[index]} selected={selected === stage.id} flow={flow} net={net} onSelect={onSelect} captionOptions={captionOptions} paused={paused} />
+        <FlowBlock key={stage.id} stage={stage} index={index} position={positions[index]} selected={selected === stage.id} flow={flow} net={net} onSelect={onSelect} captionOptions={captionOptions} paused={paused} selectedToken={selectedToken} onTokenSelect={onTokenSelect} />
       ))}
-      <CameraRig compact={compact} zoom={zoom} />
+      {training && <>
+        <group data-scene-training-flow>
+          <FlowPath points={path(positions[4], pointFor("loss"), -1)} color="#67e8f9" count={7} speed={0.2} active={predictionActive} dimmed={!predictionActive} paused={paused} />
+          <FlowPath points={path(pointFor("example"), pointFor("target"), 0.5)} color="#facc15" count={5} speed={0.18} active={exampleActive} dimmed={!exampleActive} paused={paused} />
+          <FlowPath points={path(pointFor("target"), pointFor("loss"), 0.5)} color="#facc15" count={6} speed={0.18} active={targetActive} dimmed={!targetActive} paused={paused} />
+          <FlowPath points={path(pointFor("loss"), pointFor("backprop"), 0.5)} color="#4ade80" count={6} speed={0.2} reverse active={lossActive} dimmed={!lossActive} paused={paused} />
+          <FlowPath points={path(pointFor("backprop"), pointFor("adam"), 0.5)} color="#4ade80" count={6} speed={0.2} reverse active={adamActive} dimmed={!adamActive} paused={paused} />
+        </group>
+        {TRAINING_FLOW_STAGES.map((stage, index) => (
+          <FlowBlock key={stage.id} stage={stage} index={index + FLOW_STAGES.length} position={pointFor(stage.id)} selected={selected === stage.id} flow={flow} net={net} onSelect={onSelect} captionOptions={captionOptions} paused={paused} selectedToken={selectedToken} onTokenSelect={onTokenSelect} />
+        ))}
+      </>}
+      <CameraRig compact={compact} zoom={zoom} training={training} />
     </>
   );
 }
@@ -377,47 +512,76 @@ export function TransformerScene({
   net,
   selected,
   onSelect,
+  onStageSelect,
   afterFlow,
   training = false,
   selectedToken = 0,
+  onTokenSelect,
   head = 0,
   gradientNorm = 0,
+  trainingCycle = null,
   step,
   onStep,
   playing,
   onPlaying,
   paused,
+  compact = false,
 }: {
   flow: InferenceFlow;
   net: GPTNet;
   selected?: FlowStageId;
   onSelect?: (id: FlowStageId) => void;
+  onStageSelect?: (id: FlowStageId) => void;
   afterFlow?: InferenceFlow;
   training?: boolean;
   selectedToken?: number;
+  onTokenSelect?: (index: number) => void;
   head?: number;
   gradientNorm?: number;
+  trainingCycle?: TrainingCycleSnapshot | null;
   step?: number;
   onStep?: (step: number) => void;
   playing?: boolean;
   onPlaying?: (playing: boolean) => void;
   paused?: boolean;
+  compact?: boolean;
 }) {
   const [internalPlaying, setInternalPlaying] = useState(false);
   const [zoom, setZoom] = useState(1);
   const isPlaying = playing ?? internalPlaying;
-  const selectedId = selected ?? FLOW_STAGES[Math.max(0, Math.min(FLOW_STAGES.length - 1, step ?? 0))].id;
-  const selectedIndex = Math.max(0, FLOW_STAGES.findIndex((stage) => stage.id === selectedId));
+  const stepCount = training ? TRAINING_STEP_STAGES.length : FLOW_STAGES.length;
+  const currentStep = Math.max(0, Math.min(stepCount - 1, step ?? 0));
+  const selectedId = selected ?? (training
+    ? TRAINING_STEP_STAGES[currentStep]
+    : FLOW_STAGES[currentStep].id);
+  const selectedIndex = training
+    ? currentStep
+    : Math.max(0, FLOW_STAGES.findIndex((stage) => stage.id === selectedId));
+  const controlStep = training ? currentStep : selectedIndex;
   const animationPaused = paused ?? (playing === undefined ? false : !isPlaying);
 
   const selectIndex = (index: number) => {
-    const next = Math.max(0, Math.min(FLOW_STAGES.length - 1, index));
+    const next = Math.max(0, Math.min(stepCount - 1, index));
+    if (training) {
+      if (onStep) onStep(next);
+      else onSelect?.(TRAINING_STEP_STAGES[next]);
+      return;
+    }
     if (onStep) onStep(next);
     else onSelect?.(FLOW_STAGES[next].id);
   };
   const selectStage = (id: FlowStageId) => {
-    const index = FLOW_STAGES.findIndex((stage) => stage.id === id);
+    if (onStageSelect) {
+      onStageSelect(id);
+      return;
+    }
     onSelect?.(id);
+    if (training) {
+      const nextStep = id === "target" ? 1 : id === "loss" ? 2 : id === "backprop" ? 3 : id === "adam" ? 4 : 0;
+      if (onStep) onStep(nextStep);
+      return;
+    }
+    const index = FLOW_STAGES.findIndex((stage) => stage.id === id);
     if (onStep) onStep(index);
   };
   const setPlaying = (value: boolean) => {
@@ -427,26 +591,29 @@ export function TransformerScene({
 
   useEffect(() => {
     if (!isPlaying) return;
-    const timer = window.setInterval(() => selectIndex((selectedIndex + 1) % FLOW_STAGES.length), 1800);
+    const timer = window.setInterval(() => {
+      if (training) selectIndex((currentStep + 1) % stepCount);
+      else selectIndex((selectedIndex + 1) % FLOW_STAGES.length);
+    }, 1800);
     return () => window.clearInterval(timer);
-  }, [isPlaying, selectedIndex, onStep, onSelect]);
+  }, [isPlaying, selectedIndex, currentStep, training, stepCount, onStep, onSelect]);
 
   return (
-    <div className="relative h-[360px] w-full overflow-hidden rounded-xl border border-white/10 bg-[#070d19] md:h-[410px]" data-transformer-scene data-scene-step={selectedIndex + 1} data-scene-playing={isPlaying} data-scene-training={training} data-scene-flow={training ? "training-two-streams" : "inference-single-stream"}>
+    <div className={`relative scene-canvas w-full overflow-hidden rounded-xl border border-white/10 bg-[#070d19] ${compact ? "h-[clamp(240px,37vh,400px)] lg:h-auto lg:min-h-0 lg:flex-1" : "h-[360px] md:h-[410px]"}`} data-transformer-scene data-scene-step={controlStep + 1} data-scene-training-step={training ? currentStep + 1 : undefined} data-scene-playing={isPlaying} data-scene-training={training} data-scene-flow={training ? "training-two-streams" : "inference-single-stream"} data-scene-stage={selectedId} data-scene-selected-token={selectedToken} data-scene-selected-token-id={flow.ids[selectedToken]} data-token-selection-color={TOKEN_SELECT_COLOR}>
       <Canvas shadows dpr={[1, 1.5]} camera={{ position: [0, 9.5, 19], fov: 42 }} gl={{ antialias: true }}>
-        <SceneContent flow={flow} net={net} selected={selectedId} onSelect={selectStage} captionOptions={{ training, afterFlow, selectedToken, head, gradientNorm }} paused={animationPaused} zoom={zoom} />
+        <SceneContent flow={flow} net={net} selected={selectedId} onSelect={selectStage} captionOptions={{ training, afterFlow, trainingCycle, selectedToken, head, gradientNorm }} paused={animationPaused} zoom={zoom} training={training} selectedToken={selectedToken} onTokenSelect={onTokenSelect} />
       </Canvas>
-      <div className="pointer-events-none absolute right-3 top-3 rounded-lg border border-white/10 bg-[#070d19]/80 px-2.5 py-1.5 text-[10px] backdrop-blur-sm" data-scene-flow-legend>
+      <div className="pointer-events-none absolute right-3 top-3 hidden rounded-lg border border-white/10 bg-[#070d19]/80 px-2.5 py-1.5 text-[10px] backdrop-blur-sm md:block" data-scene-flow-legend>
         {training ? <span><b className="text-cyan-200">A · вход</b><span className="mx-1 text-slate-500">+</span><b className="text-yellow-200">B · target → Loss</b></span> : <span className="text-cyan-200">только forward · один поток</span>}
       </div>
       <div className="pointer-events-none absolute left-3 top-3 hidden rounded-lg border border-white/10 bg-[#070d19]/75 px-2.5 py-1.5 text-[10px] text-slate-400 backdrop-blur-sm md:block">
         3D · перетащите для вращения · колесо — масштаб
       </div>
       <div className="absolute inset-x-2 bottom-2 flex flex-wrap items-center gap-1 rounded-lg border border-white/10 bg-[#070d19]/85 p-1.5 backdrop-blur-sm">
-        <button type="button" aria-label="Назад по шагам 3D" onClick={() => selectIndex(selectedIndex - 1)} disabled={selectedIndex === 0} className="rounded-md bg-white/5 px-2 py-1 text-[11px] text-slate-200 disabled:opacity-30">←</button>
+        <button type="button" aria-label="Назад по шагам 3D" onClick={() => selectIndex(controlStep - 1)} disabled={controlStep === 0} className="rounded-md bg-white/5 px-2 py-1 text-[11px] text-slate-200 disabled:opacity-30">←</button>
         <button type="button" aria-label={isPlaying ? "Пауза анимации" : "Запустить шаги"} onClick={() => setPlaying(!isPlaying)} className="rounded-md bg-cyan-400/20 px-2 py-1 text-[11px] text-cyan-100">{isPlaying ? "⏸" : "▶"}</button>
-        <button type="button" aria-label="Вперёд по шагам 3D" onClick={() => selectIndex(selectedIndex + 1)} disabled={selectedIndex === FLOW_STAGES.length - 1} className="rounded-md bg-white/5 px-2 py-1 text-[11px] text-slate-200 disabled:opacity-30">→</button>
-        <span className="px-1 font-mono text-[10px] text-slate-400">{selectedIndex + 1}/{FLOW_STAGES.length}</span>
+        <button type="button" aria-label="Вперёд по шагам 3D" onClick={() => selectIndex(controlStep + 1)} disabled={controlStep === stepCount - 1} className="rounded-md bg-white/5 px-2 py-1 text-[11px] text-slate-200 disabled:opacity-30">→</button>
+        <span className="px-1 font-mono text-[10px] text-slate-400">{controlStep + 1}/{stepCount}</span>
         <div className="ml-auto flex items-center gap-1">
           <button type="button" aria-label="Приблизить 3D" onClick={() => setZoom((value) => Math.min(2, value + 0.15))} className="rounded-md bg-white/5 px-2 py-1 text-[12px] text-slate-200">+</button>
           <button type="button" aria-label="Отдалить 3D" onClick={() => setZoom((value) => Math.max(0.65, value - 0.15))} className="rounded-md bg-white/5 px-2 py-1 text-[12px] text-slate-200">−</button>

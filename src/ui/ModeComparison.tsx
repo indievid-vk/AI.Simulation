@@ -2,6 +2,8 @@ import { useState } from "react";
 import { inferenceFlow, tokenLabel } from "../sim/flow";
 import type { GPTNet } from "../sim/transformer";
 import { ExplanationBody, ExplanationControls, ProvenanceBadge, type ExplanationLevel } from "./LearningUI";
+import { StageExplanation } from "./StageExplanation";
+import type { FlowStageId } from "../data/stages";
 
 const COMPARISON_STEPS = [
   {
@@ -32,16 +34,32 @@ export function ModeComparison({
   onTrainContent,
   level,
   onLevel,
+  step,
+  onStep,
+  stage,
+  onCloseStage,
 }: {
   net: GPTNet;
   text: string;
   onTrainContent: (text: string) => void;
   level: ExplanationLevel;
   onLevel: (level: ExplanationLevel) => void;
+  step?: number;
+  onStep?: (step: number) => void;
+  stage?: FlowStageId | null;
+  onCloseStage?: () => void;
 }) {
   const [result, setResult] = useState<CheckResult | null>(null);
-  const [compareStep, setCompareStep] = useState(0);
-  const safeText = text.trim() || "кот сидит на";
+  const [internalCompareStep, setInternalCompareStep] = useState(0);
+  // The scene has five forward stages; the comparison has two conceptual
+  // chapters. Clamp the chapter while keeping the scene's own step intact.
+  const compareStep = Math.min(Math.max(step ?? internalCompareStep, 0), COMPARISON_STEPS.length - 1);
+  const setCompareStep = (next: number) => {
+    const clamped = Math.max(0, Math.min(COMPARISON_STEPS.length - 1, next));
+    if (onStep) onStep(clamped);
+    else setInternalCompareStep(clamped);
+  };
+  const safeText = text.trim() || "Кот сидит на окне";
 
   const checkInference = () => {
     const before = JSON.stringify(net.params);
@@ -81,7 +99,7 @@ export function ModeComparison({
   ];
 
   return (
-    <section className="rounded-2xl border border-white/10 bg-[#0d1628]/95 p-4 md:p-5" aria-label="Сравнение обучения и использования модели">
+    <section className="lesson-section h-full overflow-y-auto rounded-2xl border border-white/10 bg-[#0d1628]/95 p-4 md:p-5" aria-label="Сравнение обучения и использования модели" data-comparison-panel>
       <div className="flex flex-wrap items-start gap-3">
         <div className="mr-auto">
           <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-violet-300">Сравнение режимов</div>
@@ -90,6 +108,8 @@ export function ModeComparison({
         </div>
         <ProvenanceBadge type="real" />
       </div>
+
+      {stage && <StageExplanation stage={stage} level={level} onClose={() => onCloseStage?.()} />}
 
       <div className="mt-4 overflow-x-auto rounded-xl border border-white/10">
         <table className="w-full min-w-[560px] border-collapse text-left text-[11px]">
@@ -121,7 +141,7 @@ export function ModeComparison({
           detailed={`${COMPARISON_STEPS[compareStep].detailed} Текущий training step counter: ${net.steps}.`}
           technical={COMPARISON_STEPS[compareStep].technical}
         />
-        <ExplanationControls level={level} onLevel={onLevel} step={compareStep} total={COMPARISON_STEPS.length} onPrev={() => setCompareStep((value) => Math.max(0, value - 1))} onNext={() => setCompareStep((value) => Math.min(COMPARISON_STEPS.length - 1, value + 1))} />
+        <ExplanationControls level={level} onLevel={onLevel} step={compareStep} total={COMPARISON_STEPS.length} onPrev={() => setCompareStep(compareStep - 1)} onNext={() => setCompareStep(compareStep + 1)} />
       </div>
       <p className="mt-3 text-[10px] text-slate-500">Последний prediction: {result ? result.prediction : `запустите проверку; текущий top-1 ${tokenLabel(inferenceFlow(net, safeText).candidates[0]?.token ?? "—")}`}</p>
     </section>

@@ -112,3 +112,221 @@ input[type="range"]::-moz-range-thumb {
 *::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.5);
 }
+
+/* Shared lesson layout: explanation first, then the always-visible 3D model.
+   The same grid is used by every educational mode, not only by training. */
+.lesson-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.lesson-explanation,
+.lesson-scene {
+  min-width: 0;
+}
+.lesson-section {
+  min-width: 0;
+}
+.token-sync-bar--compact .token-sync-label { display: none; }
+.token-sync-bar--compact { scrollbar-width: thin; }
+/* Keep the existing training DOM compatible while making the visual order
+   explanation -> scene on both mobile and desktop. */
+.training-grid > .training-panel { order: -1; }
+.training-grid > .training-scene { order: 0; }
+
+@media (min-width: 1024px) {
+  .learning-app {
+    height: 100dvh;
+    overflow: hidden;
+  }
+  .learning-main {
+    min-height: 0;
+  }
+  .lesson-workspace {
+    grid-template-columns: minmax(0, 0.75fr) minmax(0, 1.25fr);
+    grid-template-rows: minmax(0, 1fr);
+    min-height: 0;
+  }
+  .lesson-explanation,
+  .lesson-scene {
+    min-height: 0;
+  }
+  .lesson-explanation {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .training-panel.lesson-explanation {
+    overflow: hidden;
+  }
+  .lesson-scene {
+    overflow: hidden;
+  }
+  .lesson-scene > .scene-compact {
+    display: flex;
+    height: 100%;
+    min-height: 0;
+    flex-direction: column;
+  }
+  .lesson-scene .scene-canvas {
+    flex: 1 1 0;
+    min-height: 160px;
+  }
+}
+
+/* Keep the 3D model and its current explanation together on desktop screens.
+   Detailed data remains available in collapsible, independently scrollable panels. */
+@media (min-width: 1024px) {
+  .training-grid { grid-template-rows: minmax(0, 1fr); }
+  .training-panel,
+  .training-secondary,
+  .training-inference-panel,
+  .training-inference-details { min-height: 0; }
+  .training-panel > .training-steps,
+  .training-panel > .training-step-explanation,
+  .training-panel > .training-controls { flex-shrink: 0; }
+  .training-step-explanation { max-height: 45%; overflow-y: auto; }
+  .training-secondary { overflow-y: auto; overscroll-behavior: contain; }
+  .training-secondary .training-step-details-content,
+  .training-secondary .training-epochs-content { max-height: none; }
+  .training-inference-panel > .training-inference-copy,
+  .training-inference-panel > .training-controls { flex-shrink: 0; }
+  .training-inference-copy { max-height: 50%; overflow-y: auto; }
+  .training-inference-details[open] { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  .training-inference-details[open] > summary { flex-shrink: 0; }
+  .training-inference-details-content { flex: 1; max-height: none; overflow-y: auto; }
+
+  .scene-compact { min-height: 0; }
+  .scene-compact .scene-header { flex-wrap: nowrap; gap: 6px; padding: 6px 10px; }
+  .scene-compact .scene-header-subtitle,
+  .scene-compact .scene-header > span { display: none; }
+  .scene-compact .scene-header > div:first-child { min-width: 0; }
+  .scene-compact .scene-header [role="group"] { flex-shrink: 0; }
+  .scene-compact .scene-architecture summary { padding: 6px 10px; }
+  .scene-compact .scene-token-panel { padding: 6px 8px; }
+  .scene-compact .scene-tokens { flex-wrap: nowrap; overflow-x: auto; }
+  .scene-compact .scene-tokens > div { flex-wrap: nowrap; }
+  .scene-compact .scene-tokens label { flex-shrink: 0; }
+  .scene-compact .scene-canvas { flex: 1; min-height: 180px; }
+
+  /* Open technical panels float inside the 3D card instead of squeezing the
+     canvas to zero height. The summary remains the close control. */
+  .scene-compact details[open] {
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: #091222;
+  }
+  .scene-compact details[open] > summary {
+    flex-shrink: 0;
+    padding: 10px 12px;
+    border-bottom: 1px solid rgb(255 255 255 / 0.1);
+    background: #091222;
+  }
+  .scene-compact details[open] > summary::after { content: " ×"; margin-left: auto; color: #94a3b8; }
+  .scene-compact details[open] > div {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+    margin-top: 0;
+    overflow: auto;
+  }
+}
+
+/* Reduce vertical chrome on short desktop screens without hiding controls. */
+@media (min-width: 1024px) and (max-height: 800px) {
+  .learning-header .header-subtitle { display: none; }
+  .learning-header .header-inner { padding-top: 8px; padding-bottom: 8px; }
+  .learning-header nav { margin-top: 6px; }
+  .learning-header nav button { padding: 6px 10px; }
+
+  .training-focus { padding: 12px; }
+  .training-focus .training-heading-subtitle,
+  .training-focus .training-ids { display: none; }
+  .training-focus .training-heading h2 { margin-top: 2px; font-size: 15px; }
+  .training-focus .training-input { margin-top: 8px; }
+  .training-focus .training-input > span { display: none; }
+  .training-focus .training-input input { padding-top: 6px; padding-bottom: 6px; }
+  .training-focus .training-grid { margin-top: 8px; }
+  .training-focus .training-steps {
+    margin-top: 8px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+  .training-focus .training-steps button { flex: 0 0 auto; padding: 5px 7px; }
+  .training-focus .training-explanation { margin-top: 8px; padding: 10px; }
+  .training-focus .training-explanation p { font-size: 11px; line-height: 1.35; }
+  .training-focus .training-step-details { margin-top: 8px; }
+  .training-focus .training-step-details summary { padding-top: 6px; padding-bottom: 6px; }
+  .training-focus .training-controls { margin-top: 8px; }
+  .training-focus .training-controls > div { margin-top: 8px; padding-top: 8px; gap: 6px; }
+  .training-focus .training-controls button { padding: 5px 8px; }
+  .training-focus .training-epochs { margin-top: 8px; }
+  .training-focus .training-epochs summary { padding-top: 6px; padding-bottom: 6px; }
+  .scene-compact .scene-architecture summary { padding-top: 6px; padding-bottom: 6px; }
+  .scene-compact .scene-tokens { padding-top: 6px; padding-bottom: 6px; }
+}
+
+/* Fullscreen is a visual mode, not a remount: lesson progress stays intact. */
+.scene-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100dvh;
+  margin: 0;
+  border-radius: 0;
+}
+.scene-fullscreen .scene-header { flex-shrink: 0; }
+.scene-fullscreen .scene-canvas {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+.scene-fullscreen .scene-token-panel {
+  max-height: 32dvh;
+  overflow-y: auto;
+}
+
+/* Open data panels must not make the mode/fullscreen controls unreachable. */
+.scene-compact > .scene-header {
+  position: relative;
+  z-index: 40;
+  background: #080f1e;
+}
+
+/* On phones the model is never buried below a long explanation. It remains
+   directly accessible with its fullscreen control; the current explanation
+   follows it and keeps the same controlled step. */
+@media (max-width: 1023px) {
+  .lesson-workspace > .lesson-scene { order: -1; }
+  .lesson-workspace > .lesson-explanation { order: 0; }
+  .phrase-editor > label {
+    flex: 1 0 100%;
+    width: 100%;
+  }
+  .phrase-editor > div { width: 100%; }
+  .training-focus .training-heading-subtitle,
+  .training-focus .training-ids,
+  .training-focus [data-training-level-description] { display: none; }
+  .training-focus .training-input > span { display: none; }
+  .training-focus .training-input { margin-top: 8px; }
+  .training-focus .training-input input { padding-top: 7px; padding-bottom: 7px; }
+  .training-focus .training-token-sync { margin-top: 8px; }
+}
+
+@media (min-width: 1024px) {
+  /* The scene stays fixed while the explanation column scrolls as a whole.
+     This avoids a tiny, unusable secondary viewport on short laptops. */
+  .training-panel.lesson-explanation { overflow-y: auto; }
+  .training-panel.lesson-explanation .training-secondary {
+    flex: 0 0 auto;
+    overflow: visible;
+  }
+}
